@@ -2,38 +2,47 @@ import React, { useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { STORY_CONFIG } from '../../config/storyConfig';
 
+const REFERENCE_DURATION_SEC = 17.0;
+
+const FLIGHT_CAPTIONS = [
+  { id: 'c1', start: 0.5, end: 4.2, text: 'leaving Karachi\u2026' },
+  { id: 'c2', start: 4.6, end: 8.6, text: 'crossing 1,135 km of night lights & distance\u2026' },
+  { id: 'c3', start: 9.2, end: 13.5, text: 'rushing through the streets of Faisalabad\u2026' },
+  { id: 'c4', start: 14.0, end: 16.3, text: 'just to bring one honest thing to you.' },
+];
+
 function easeInOutCubic(x) {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
 /**
- * Minimal Cinema HUD synced dynamically to normalized video progress (video.currentTime / video.duration)
- * so countdown and captions automatically adapt to any 8-11s render duration.
+ * Minimal Cinema HUD synced dynamically to video.currentTime / video.duration:
+ * - Top: KHI ——— LYP route bar + tabular 1,135 -> 0 KM TO GO (reaches 0 at ~88% progress)
+ * - Bottom: Italic Cormorant Garamond captions scaled proportionally from 17s reference timings
  */
 export default function FlightHUD({ progress = 0 }) {
-  const { fromCode, toCode, distanceKm, captions } = STORY_CONFIG;
+  const { fromCode, toCode, distanceKm } = STORY_CONFIG;
 
   const clampedProgress = Math.max(0, Math.min(1, progress));
-  // Distance hits 0 right around 90% of video duration (matching arrival/touchdown before handoff)
-  const travelProgress = Math.max(0, Math.min(1, clampedProgress / 0.9));
+  // Distance countdown reaches 0 around 88% of video progress
+  const travelProgress = Math.max(0, Math.min(1, clampedProgress / 0.88));
   const easedProgress = easeInOutCubic(travelProgress);
   const remainingKm = Math.max(0, Math.round(distanceKm * (1 - easedProgress)));
   const formattedKm = remainingKm.toLocaleString('en-US');
 
-  // Fade HUD in gracefully at start and out smoothly right before handoff
+  // Fade HUD in gracefully at start and out smoothly before crossfade handoff
   const hudOpacity =
-    clampedProgress < 0.03
-      ? clampedProgress / 0.03
-      : clampedProgress > 0.92
-        ? Math.max(0, 1 - (clampedProgress - 0.92) / 0.08)
+    clampedProgress < 0.025
+      ? clampedProgress / 0.025
+      : clampedProgress > 0.94
+        ? Math.max(0, 1 - (clampedProgress - 0.94) / 0.06)
         : 1;
 
-  // Map caption timestamps proportionally against reference 9.5s duration
+  // Scale caption timestamps proportionally against 17s reference duration
   const activeCaption = useMemo(() => {
-    const refDuration = STORY_CONFIG.flightDurationSec || 9.5;
-    const normT = clampedProgress * refDuration;
-    return captions.find((c) => normT >= c.start && normT <= c.end) || null;
-  }, [captions, clampedProgress]);
+    const scaledTime = clampedProgress * REFERENCE_DURATION_SEC;
+    return FLIGHT_CAPTIONS.find((c) => scaledTime >= c.start && scaledTime <= c.end) || null;
+  }, [clampedProgress]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-between px-6 py-8 sm:py-10">
