@@ -603,10 +603,10 @@ const CORE_BLOCKER_FRAGMENT = /* glsl */ `
 
   void main() {
     if (uMeshReveal < 0.01) discard;
-    vec3 deepRuby = vec3(0.020, 0.0004, 0.0025); // #2B0410 linear
-    vec3 rubyCore = vec3(0.088, 0.0012, 0.0095); // #5E0B22 shadow blend
-    vec3 col = mix(deepRuby, rubyCore, smoothstep(0.15, 0.95, vUv.y));
-    col += vec3(0.68, 0.06, 0.16) * uCoreGlow * 0.55;
+    vec3 deepShadow = vec3(0.0024, 0.0000, 0.0004); // #0A0003 linear
+    vec3 darkRed    = vec3(0.0145, 0.0002, 0.0012); // #240208 linear
+    vec3 col = mix(deepShadow, darkRed, smoothstep(0.15, 0.95, vUv.y));
+    col += vec3(0.62, 0.03, 0.08) * uCoreGlow * 0.55;
     gl_FragColor = vec4(col, clamp(uMeshReveal, 0.0, 1.0));
   }
 `;
@@ -680,67 +680,62 @@ const TYPO_PETAL_FRAGMENT = /* glsl */ `
     if (!gl_FrontFacing) N = -N;
     vec3 V = normalize(cameraPosition - vWorldPos);
 
-    // 1. Rich velvety crimson-red rose lighting (true ruby-crimson, NEVER hot-pink/magenta or dull flat dark!)
-    vec3 rubyDeep      = vec3(0.020, 0.0004, 0.0025); // #2B0410 deep velvet ruby shadow core
-    vec3 rubyMid       = vec3(0.111, 0.0014, 0.0120); // #5E0B22 velvet ruby body
-    vec3 crimsonBody   = vec3(0.398, 0.0044, 0.0360); // #A81438 rich luminous crimson-red
-    vec3 crimsonLit    = vec3(0.665, 0.0120, 0.0740); // #D4224E glowing sunlit crimson-red crown
-    vec3 roseRedRim    = vec3(1.000, 0.1060, 0.2040); // #FF5C7C warm rose-red Fresnel rim highlight
+    // 1. Deep dark-red & blood-crimson velvet base (strictly low G/B & below bloom threshold -> ZERO pink/milky fog!)
+    vec3 shadowRoot   = vec3(0.0024, 0.0000, 0.0004); // #0A0003 deep velvet dark-red shadow root & folds
+    vec3 darkFold     = vec3(0.0145, 0.0002, 0.0012); // #240208 dark velvet fold
+    vec3 darkCrimson  = vec3(0.0680, 0.0003, 0.0028); // #520410 rich dark crimson-red body
+    vec3 bloodCrimson = vec3(0.1850, 0.0007, 0.0068); // #8A081B deep blood-crimson body
+    vec3 warmScarlet  = vec3(0.3000, 0.0014, 0.0110); // #B30E26 subtle warm scarlet on catching curves
+    vec3 rimRuby      = vec3(0.7600, 0.0080, 0.0280); // #E61E3C tight ruby-crimson specular rim
+    vec3 rimWhisper   = vec3(1.0000, 0.7200, 0.7600); // #FFD6DC whisper rose-gold only at extreme edge
 
     float topGrad = smoothstep(0.08, 0.96, vUv.y);
-    float sideEdge = abs(vUv.x * 2.0 - 1.0);
-    float facing = abs(dot(N, V));
-    float fresnel = pow(1.0 - facing, 3.4);
+    float facing = max(dot(N, V), 0.0);
 
-    // Rich 3D velvet lighting: deeper ruby shadow in inner core & lower petal roots, glowing crimson-red on cupped lips
-    float coreDepthShade = mix(0.56, 1.0, smoothstep(0.0, 0.30, uTier));
+    // Dramatic 3D velvet tier contrast: deep dark-red shadow roots & inner folds -> rich crimson-red mid/upper curves
+    float coreDepthShade = mix(0.46, 1.0, smoothstep(0.0, 0.34, uTier));
     vec3 keyDir = normalize(vec3(0.26, 0.86, 0.44));
-    vec3 fillDir = normalize(vec3(-0.45, 0.55, 0.70));
+    vec3 fillDir = normalize(vec3(-0.45, 0.52, 0.72));
     float keyDiff = max(dot(N, keyDir), 0.0);
     float fillDiff = max(dot(N, fillDir), 0.0);
-    float velvetLight = 0.36 + 0.52 * keyDiff + 0.18 * fillDiff;
+    float velvetLight = 0.28 + 0.58 * keyDiff + 0.14 * fillDiff;
 
-    vec3 farBody = mix(rubyMid, mix(crimsonBody, crimsonLit, smoothstep(0.35, 0.92, topGrad)), smoothstep(0.15, 0.82, topGrad));
-    // Gently deepen crimson-ruby on close macro zoom so crisp blush-white calligraphy pops with luxury contrast
-    vec3 macroBody = mix(rubyDeep, mix(rubyMid, crimsonBody * 0.72, topGrad), smoothstep(0.10, 0.90, topGrad));
-    vec3 bodyCol = mix(farBody, macroBody, uZoomClarity * 0.72) * velvetLight * coreDepthShade;
+    vec3 midBody = mix(darkCrimson, bloodCrimson, smoothstep(0.22, 0.86, topGrad));
+    // Subtle warm scarlet highlight ONLY on upper catching curves
+    float catchMask = smoothstep(0.58, 0.96, vUv.y) * smoothstep(0.46, 0.94, keyDiff);
+    midBody = mix(midBody, warmScarlet, catchMask * 0.38);
 
-    vec3 petalBase = mix(rubyDeep * 0.75, bodyCol, smoothstep(0.04, 0.52, vUv.y));
+    // Deepen base velvet cleanly on macro zoom for museum dark-red contrast behind razor-sharp calligraphy
+    vec3 litVelvet = mix(darkFold, midBody * velvetLight, smoothstep(0.10, 0.74, vUv.y)) * coreDepthShade;
+    litVelvet *= mix(1.0, 0.42, uZoomClarity);
+    vec3 petalBase = mix(shadowRoot, litVelvet, smoothstep(0.04, 0.48, vUv.y));
 
-    // Restrained warm rose-red Fresnel rim highlight along petal edges (#FF5C7C — velvety, zero plastic washout)
-    float edgeHighlight = smoothstep(0.76, 1.0, vUv.y) * 0.32 + smoothstep(0.84, 1.0, sideEdge) * topGrad * 0.16;
-    petalBase = mix(
-      petalBase,
-      mix(crimsonLit, roseRedRim, 0.42) * coreDepthShade,
-      clamp(edgeHighlight * mix(0.45, 0.24, uZoomClarity), 0.0, 0.38)
-    );
-
-    // 2. Concave-bowl upright UV mapping (both outer convex AND inner concave bowl read right-side-up!)
+    // 2. Concave-bowl upright UV mapping — ZERO grazing text-fade smudges, 100% crisp across every petal face!
     vec2 textUv = gl_FrontFacing ? vUv : vec2(vUv.x, 1.0 - vUv.y);
     vec4 textSample = texture2D(uTextMap, textUv);
+    float textMask = textSample.a;
 
-    // Subtle grazing-angle fade on text alpha ONLY to prevent edge-on pixel aliasing without dulling red petals
-    float grazeFade = smoothstep(0.12, 0.42, facing);
-    float textMask = textSample.a * grazeFade;
+    // 3. Luminous starlight calligraphy ("chamak") at BOTH full bloom AND macro zoom
+    vec3 starlightCore = vec3(1.000, 0.910, 0.925); // #FFF4F6 crisp starlight blush-white
+    vec3 rubyHalo      = vec3(0.880, 0.035, 0.095); // deep ruby-red text edge halo (never milky pink!)
 
-    // Crisp blush-white calligraphy (#FFF0F5) readable during both bloom and macro zoom
-    vec3 blushWhite  = vec3(1.00, 0.875, 0.916); // #FFF0F5 linear
-    vec3 softBlush   = vec3(1.00, 0.680, 0.780);
+    float sparkleWave = 0.94 + 0.10 * sin(vUv.x * 18.0 + vUv.y * 15.0 + uTime * 1.7);
+    float corePeak = smoothstep(0.24, 0.88, textMask);
+    vec3 textGlow = mix(rubyHalo, starlightCore, 0.44 + 0.56 * corePeak);
+    textGlow = mix(textGlow, textSample.rgb * 1.08, 0.22) * mix(1.08, 0.94, uZoomClarity) * sparkleWave;
+    float textBlend = clamp(textMask * 1.15, 0.0, 1.0);
 
-    float subtleShimmer = 0.94 + 0.06 * sin(vUv.x * 16.0 + vUv.y * 14.0 + uTime * 1.5);
-    vec3 closeTextGlow = mix(blushWhite, textSample.rgb * 1.08, 0.35) * subtleShimmer;
-    vec3 farTextGlow   = mix(softBlush, blushWhite, 0.48 + 0.35 * topGrad) * subtleShimmer * 0.90;
-
-    vec3 textCol = mix(farTextGlow, closeTextGlow, uZoomClarity) * mix(0.82, 1.0, coreDepthShade);
-    float textBlend = clamp(textMask * mix(0.68, 1.12, uZoomClarity), 0.0, 1.0);
+    // 4. Razor-thin tight specular-velvet rim glint (ZERO cloudy wide pink Fresnel patch!)
+    float rimScale = mix(1.0, 0.30, uZoomClarity);
+    float rimGlint = pow(1.0 - facing, 6.5) * 0.26 * rimScale;
+    float edgeWhisper = pow(1.0 - facing, 12.0) * 0.10 * smoothstep(0.60, 1.0, vUv.y) * rimScale;
+    vec3 velvetRim = (rimRuby * rimGlint + rimWhisper * edgeWhisper) * topGrad * coreDepthShade;
 
     // Gentle deep ruby inner rose ember (warms during Step Inside dive)
     float coreProx = exp(-length(vWorldPos - vec3(0.0, 0.62, 0.0)) * 2.8);
-    vec3 innerEmber = vec3(0.82, 0.10, 0.22) * coreProx * (0.04 + uCoreGlow * 0.74);
+    vec3 innerEmber = vec3(0.68, 0.03, 0.07) * coreProx * (0.03 + uCoreGlow * 0.74);
 
-    vec3 velvetRimGlow = roseRedRim * fresnel * mix(0.28, 0.14, uZoomClarity) * topGrad * coreDepthShade;
-
-    vec3 finalCol = mix(petalBase, textCol, textBlend) + velvetRimGlow + innerEmber;
+    vec3 finalCol = mix(petalBase, textGlow, textBlend) + velvetRim + innerEmber;
 
     float alpha = clamp(uMeshReveal, 0.0, 1.0);
     if (alpha < 0.01) discard;
@@ -1646,7 +1641,7 @@ export default function RoseCanvas({
     composer.setSize(width, height);
 
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.42, 0.50, 0.42);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.50, 0.52, 0.36);
     const outputPass = new OutputPass();
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
@@ -2309,7 +2304,8 @@ export default function RoseCanvas({
         }
       }
 
-      // Update particle & cosmic atmosphere uniforms
+      // Update particle & cosmic atmosphere uniforms (keep bloom lush at full view, tighter on macro zoom)
+      bloomPass.strength = THREE.MathUtils.lerp(0.50, 0.32, zoomEase);
       bgMat.uniforms.uTime.value = simTime;
       pinprickMat.uniforms.uTime.value = simTime;
       starMat.uniforms.uTime.value = simTime;
