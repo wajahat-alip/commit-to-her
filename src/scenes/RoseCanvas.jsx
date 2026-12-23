@@ -16,9 +16,12 @@ const BLOOM_START_SEC = 2.4;
 const BLOOM_END_SEC = 7.5;
 const ZOOM_TRANSITION_SEC = 3.2;
 const DIVE_DURATION_SEC = 1.35;
+const SHOOTING_STAR_PERIOD = 7.0;
 
 // ---------------------------------------------------------------------------
-// 1. Deep Velvety Midnight-Black Cosmic Sky (#040208 + faint #12061E whisper)
+// 1. Dreamy Makoto Shinkai Twilight-Cosmic Sky + Painterly Diagonal Milky Way Veil
+//    Deep indigo zenith (#060718) -> midnight violet (#100B24) -> plum-rose horizon (#1F0E24)
+//    + softly feathered diagonal cosmic dust band (#2A1842, #3B1A3A, #4A2B45)
 // ---------------------------------------------------------------------------
 const COSMIC_BG_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -30,25 +33,122 @@ const COSMIC_BG_VERTEX = /* glsl */ `
 
 const COSMIC_BG_FRAGMENT = /* glsl */ `
   precision highp float;
+  uniform float uTime;
+  uniform float uAspect;
   varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      p = rot * p * 2.04 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return v;
+  }
 
   void main() {
     vec2 p = vUv - 0.5;
+    vec2 pa = vec2(p.x * max(uAspect, 0.85), p.y);
 
-    // True deep velvety midnight-black (#040208 linear) with ultra-faint dark plum nebula whisper (#12061E)
-    vec3 deepCosmic = vec3(0.0012, 0.0005, 0.0028);
-    vec3 plumWhisper = vec3(0.0062, 0.0016, 0.0125);
+    // Vertical midnight-to-twilight sky gradient (linear-calibrated for ACES Filmic)
+    vec3 zenithIndigo   = vec3(0.0022, 0.0026, 0.0098); // #060718
+    vec3 midViolet      = vec3(0.0068, 0.0038, 0.0205); // #100B24
+    vec3 horizonPlum    = vec3(0.0165, 0.0048, 0.0205); // #1F0E24
 
-    float diag = exp(-pow((p.x * 0.72 + p.y * 0.68 - 0.22) * 2.8, 2.0));
-    float diag2 = exp(-pow((p.x * 0.65 - p.y * 0.75 + 0.26) * 3.4, 2.0)) * 0.45;
+    float y = clamp(vUv.y, 0.0, 1.0);
+    vec3 sky = mix(horizonPlum, midViolet, smoothstep(0.0, 0.48, y));
+    sky = mix(sky, zenithIndigo, smoothstep(0.42, 0.98, y));
 
-    vec3 col = deepCosmic + plumWhisper * (diag * 0.36 + diag2 * 0.24);
+    // Painterly diagonal Milky Way stardust veil sweeping from lower-left to upper-right
+    float bandCoord = pa.x * 0.52 - pa.y * 0.85 + 0.04;
+    float alongCoord = pa.x * 0.85 + pa.y * 0.52;
+
+    float slowDrift = uTime * 0.006;
+    float nBroad = fbm(vec2(alongCoord * 2.1 + slowDrift, bandCoord * 3.4));
+    float nFine  = fbm(vec2(alongCoord * 5.2 - slowDrift * 0.8, bandCoord * 7.5 + 3.1));
+    float rift   = fbm(vec2(alongCoord * 3.8 + 4.2, bandCoord * 6.0 - 1.5));
+
+    float bandEnv = exp(-pow((bandCoord + (nBroad - 0.5) * 0.24) * 3.1, 2.0));
+    float outerVeil = exp(-pow(bandCoord * 1.75, 2.0)) * 0.42;
+
+    // Subtle organic dark cosmic dust lane carved inside the Milky Way core
+    float dustRift = smoothstep(0.36, 0.68, rift);
+    float veilMask = clamp((bandEnv * (0.55 + 0.65 * nFine) + outerVeil * nBroad) * (0.72 + 0.28 * dustRift), 0.0, 1.0);
+
+    vec3 mwIndigoPlum = vec3(0.024, 0.009, 0.056); // #2A1842 linear
+    vec3 mwVioletRose = vec3(0.044, 0.011, 0.043); // #3B1A3A linear
+    vec3 mwDustyRose  = vec3(0.068, 0.025, 0.058); // #4A2B45 linear
+
+    vec3 mwCol = mix(mwIndigoPlum, mwVioletRose, smoothstep(0.28, 0.74, nBroad));
+    mwCol = mix(mwCol, mwDustyRose, smoothstep(0.45, 0.85, nFine) * smoothstep(0.15, 0.85, 1.0 - y));
+
+    // Faint warm horizon twilight glow hugging only the bottom 20% edge
+    float horizonGlow = exp(-pow(y * 4.4, 2.0)) * (0.35 + 0.25 * nBroad);
+    vec3 horizonTint = vec3(0.032, 0.009, 0.026);
+
+    vec3 col = sky + mwCol * veilMask * 0.58 + horizonTint * horizonGlow * 0.38;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
 // ---------------------------------------------------------------------------
-// 2. 4-Pointed Twinkling Diamond Star Sprites Shader
+// 2A. 540+ Fine Pinprick Deep-Space Stars Shader
+// ---------------------------------------------------------------------------
+const PINPRICK_STAR_VERTEX = /* glsl */ `
+  attribute float aSeed;
+  attribute float aSize;
+  attribute vec3 aColor;
+  uniform float uTime;
+  uniform float uPixelRatio;
+  varying vec3 vColor;
+  varying float vTwinkle;
+
+  void main() {
+    vColor = aColor;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vTwinkle = 0.48 + 0.52 * sin(uTime * (0.9 + aSeed * 2.1) + aSeed * 91.2);
+    float ptSize = aSize * uPixelRatio * (7.5 / max(-mvPos.z, 1.5));
+    gl_PointSize = clamp(ptSize, 1.1, 4.6 * uPixelRatio);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const PINPRICK_STAR_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying vec3 vColor;
+  varying float vTwinkle;
+
+  void main() {
+    float d = length((gl_PointCoord - 0.5) * 2.0);
+    if (d > 1.0) discard;
+    float star = exp(-d * d * 7.2) * (1.0 - smoothstep(0.65, 1.0, d));
+    if (star < 0.01) discard;
+    gl_FragColor = vec4(vColor, star * vTwinkle * 0.82);
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// 2B. 165 Crisp 4-Pointed Twinkling Diamond Star Sprites Shader
 // ---------------------------------------------------------------------------
 const DIAMOND_STAR_VERTEX = /* glsl */ `
   attribute float aSeed;
@@ -64,7 +164,7 @@ const DIAMOND_STAR_VERTEX = /* glsl */ `
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     vTwinkle = 0.54 + 0.46 * sin(uTime * (1.35 + aSeed * 2.3) + aSeed * 62.83);
     float ptSize = aSize * uPixelRatio * (6.4 / max(-mvPos.z, 1.0));
-    gl_PointSize = clamp(ptSize, 2.0, 28.0 * uPixelRatio);
+    gl_PointSize = clamp(ptSize, 2.2, 26.0 * uPixelRatio);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -79,26 +179,126 @@ const DIAMOND_STAR_FRAGMENT = /* glsl */ `
     float r = length(uv);
     if (r > 1.0) discard;
 
-    // Crisp 4-pointed diamond star silhouette + pinpoint center sparkle
     float crossX = exp(-abs(uv.y) * 9.8) * exp(-abs(uv.x) * 2.35);
     float crossY = exp(-abs(uv.x) * 9.8) * exp(-abs(uv.y) * 2.35);
     float core = exp(-r * r * 16.0);
     float star = clamp((crossX + crossY) * 0.80 + core * 0.96, 0.0, 1.0) * (1.0 - smoothstep(0.72, 1.0, r));
 
     if (star < 0.01) discard;
-    gl_FragColor = vec4(vColor * (0.98 + 0.38 * core), star * vTwinkle * 0.95);
+    gl_FragColor = vec4(vColor * (0.98 + 0.36 * core), star * vTwinkle * 0.94);
   }
 `;
 
 // ---------------------------------------------------------------------------
-// 3. Dense Luminous Mint-Emerald Particle Cloud Shader (11,800+ Particles:
-//    Stem, Solid Calyx Cup, 5 Hugging Sepals & 3 Veined Leaves)
+// 2C. 480+ Slow-Drifting 3D Depth-of-Field Ambient Bokeh Fireflies
+//     Soft glowing champagne-gold (#F2CFA0) & pale blush (#F8BBD0) orbs
+// ---------------------------------------------------------------------------
+const AMBIENT_BOKEH_VERTEX = /* glsl */ `
+  attribute float aSeed;
+  attribute float aSize;
+  attribute float aTone;
+
+  uniform float uTime;
+  uniform float uPixelRatio;
+  uniform float uOpacity;
+
+  varying float vTone;
+  varying float vAlpha;
+
+  void main() {
+    vTone = aTone;
+    vec3 pos = position;
+    // Slow dreamy 3D parallax float
+    pos.x += sin(uTime * (0.22 + aSeed * 0.18) + aSeed * 37.0) * 0.24;
+    pos.y += cos(uTime * (0.18 + aSeed * 0.16) + aSeed * 53.0) * 0.20;
+    pos.z += sin(uTime * (0.15 + aSeed * 0.14) + aSeed * 19.0) * 0.18;
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    float dist = max(-mvPos.z, 1.2);
+    float pulse = 0.45 + 0.55 * (0.5 + 0.5 * sin(uTime * (0.85 + aSeed * 1.4) + aSeed * 71.0));
+    vAlpha = pulse * uOpacity * smoothstep(1.1, 2.6, dist) * (1.0 - smoothstep(13.5, 19.0, dist));
+
+    float ptSize = aSize * uPixelRatio * (5.6 / dist);
+    gl_PointSize = clamp(ptSize, 2.2, 26.0 * uPixelRatio) * step(0.004, vAlpha);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const AMBIENT_BOKEH_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying float vTone;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha < 0.004) discard;
+    float d = length((gl_PointCoord - 0.5) * 2.0);
+    if (d > 1.0) discard;
+
+    // Creamy cinematic lens bokeh disc with soft Gaussian halo
+    float softDisc = (1.0 - smoothstep(0.32, 0.96, d)) * 0.55 + exp(-d * d * 3.8) * 0.55;
+    vec3 champagne = vec3(0.95, 0.72, 0.42); // #F2CFA0 linear
+    vec3 paleBlush = vec3(0.96, 0.56, 0.70); // #F8BBD0 linear
+    vec3 col = mix(champagne, paleBlush, vTone);
+
+    float alpha = softDisc * vAlpha * 0.24;
+    if (alpha < 0.003) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// 2D. Delicate Distant Shooting Star Shader (glides every ~7s across upper sky)
+// ---------------------------------------------------------------------------
+const SHOOTING_STAR_VERTEX = /* glsl */ `
+  attribute float aFrac; // 0 = bright head, 1 = fading tail end
+  uniform vec3 uHeadPos;
+  uniform vec3 uTailDir;
+  uniform float uTailLen;
+  uniform float uVis;
+  uniform float uPixelRatio;
+
+  varying float vFrac;
+  varying float vVis;
+
+  void main() {
+    vFrac = aFrac;
+    vVis = uVis;
+    vec3 pos = uHeadPos + uTailDir * (aFrac * uTailLen);
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    float headBoost = mix(5.8, 1.2, pow(aFrac, 0.55));
+    gl_PointSize = clamp(headBoost * uPixelRatio * (8.0 / max(-mvPos.z, 2.0)), 1.0, 12.0 * uPixelRatio) * step(0.01, uVis);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const SHOOTING_STAR_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying float vFrac;
+  varying float vVis;
+
+  void main() {
+    if (vVis < 0.01) discard;
+    float d = length((gl_PointCoord - 0.5) * 2.0);
+    if (d > 1.0) discard;
+    float dotGlow = exp(-d * d * 5.2) * (1.0 - smoothstep(0.65, 1.0, d));
+    float tailFade = pow(1.0 - vFrac, 2.1);
+    vec3 ivoryHead = vec3(1.00, 0.96, 0.86);
+    vec3 goldTail  = vec3(0.95, 0.72, 0.42);
+    vec3 col = mix(ivoryHead, goldTail, smoothstep(0.0, 0.55, vFrac));
+    gl_FragColor = vec4(col * (1.35 - 0.45 * vFrac), dotGlow * tailFade * vVis * 0.90);
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// 3A. Heavy Luminous Emerald Foliage Shader (18,400+ Particles:
+//     Stem, Solid Calyx Cup, 5 Hugging Sepals & 3 Veined Leaves + Champagne Glints)
 // ---------------------------------------------------------------------------
 const EMERALD_PARTICLE_VERTEX = /* glsl */ `
   attribute vec3 aDisperse;
   attribute float aSeed;
   attribute float aSize;
-  attribute float aEdge; // 1 = bright glowing leaf border/vein/calyx rim, 0.45..0.7 = lamina fill
+  attribute float aEdge;
+  attribute float aGoldGlint;
 
   uniform float uTime;
   uniform float uCoalesce;
@@ -107,14 +307,16 @@ const EMERALD_PARTICLE_VERTEX = /* glsl */ `
   varying float vEdge;
   varying float vTwinkle;
   varying float vCoalesce;
+  varying float vGoldGlint;
 
   void main() {
     vEdge = aEdge;
     vCoalesce = uCoalesce;
+    vGoldGlint = aGoldGlint;
 
     float ease = 1.0 - pow(1.0 - clamp(uCoalesce, 0.0, 1.0), 3.0);
 
-    // Helical cosmic swirl converging smoothly into solid botanical form (0.0s -> 2.4s)
+    // Helical cosmic swirl converging smoothly into lush botanical form (0.0s -> 2.4s)
     float swirlAng = (1.0 - ease) * (2.6 + aSeed * 1.8);
     float cs = cos(swirlAng);
     float sn = sin(swirlAng);
@@ -133,9 +335,9 @@ const EMERALD_PARTICLE_VERTEX = /* glsl */ `
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     vTwinkle = 0.74 + 0.26 * sin(uTime * (2.1 + aSeed * 2.5) + aSeed * 50.0);
 
-    float depthScale = 5.4 / max(-mvPos.z, 0.8);
-    float sizePx = aSize * uPixelRatio * depthScale * (1.0 + (1.0 - ease) * 0.52);
-    gl_PointSize = clamp(sizePx, 1.35, 8.8 * uPixelRatio);
+    float depthScale = 5.8 / max(-mvPos.z, 0.8);
+    float sizePx = aSize * 1.22 * uPixelRatio * depthScale * (1.0 + (1.0 - ease) * 0.48);
+    gl_PointSize = clamp(sizePx, 1.6, 10.6 * uPixelRatio);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -145,31 +347,91 @@ const EMERALD_PARTICLE_FRAGMENT = /* glsl */ `
   varying float vEdge;
   varying float vTwinkle;
   varying float vCoalesce;
+  varying float vGoldGlint;
 
   void main() {
     float d = length((gl_PointCoord - 0.5) * 2.0);
     if (d > 1.0) discard;
-    float dotGlow = exp(-d * d * 4.8) * (1.0 - smoothstep(0.68, 1.0, d));
+    float dotGlow = exp(-d * d * 4.4) * (1.0 - smoothstep(0.68, 1.0, d));
 
-    // Luminous mint-emerald palette (#22D39A -> #5CFFC8 -> #A8FFE4 linear-calibrated)
-    vec3 deepEmerald = vec3(0.016, 0.62, 0.32);
-    vec3 mintGlow    = vec3(0.105, 0.95, 0.58);
-    vec3 brightMint  = vec3(0.420, 1.00, 0.78);
+    // Vibrant emerald foliage (#1ED698 -> #5EFFC9 -> #B8FFEA + warm #FFE4B5 champagne glints)
+    vec3 deepEmerald    = vec3(0.013, 0.66, 0.31); // #1ED698
+    vec3 mintGlow       = vec3(0.110, 0.98, 0.59); // #5EFFC9
+    vec3 brightMint     = vec3(0.480, 1.00, 0.83); // #B8FFEA
+    vec3 champagneGlint = vec3(1.000, 0.78, 0.46); // #FFE4B5
 
-    vec3 col = mix(deepEmerald, mintGlow, smoothstep(0.32, 0.85, vEdge));
-    col = mix(col, brightMint, smoothstep(0.82, 1.0, vEdge) * 0.68);
+    vec3 col = mix(deepEmerald, mintGlow, smoothstep(0.28, 0.82, vEdge));
+    col = mix(col, brightMint, smoothstep(0.80, 1.0, vEdge) * 0.72);
+    col = mix(col, champagneGlint, vGoldGlint * 0.88);
 
-    float alpha = dotGlow * mix(0.24, 0.58, vEdge) * vTwinkle * (0.42 + 0.58 * vCoalesce);
+    float alpha = dotGlow * mix(0.24, 0.55, vEdge) * vTwinkle * (0.44 + 0.56 * vCoalesce);
     if (alpha < 0.004) discard;
-    gl_FragColor = vec4(col * (0.86 + 0.36 * vEdge), alpha);
+    gl_FragColor = vec4(col * (0.90 + 0.34 * vEdge), alpha);
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// 3B. Floating Leaf-Aura & Fairy-Dust Halo Shader (2,650+ Particles)
+//     Shimmering emerald-mint & warm champagne-gold dust drifting around leaves/stem/under-bud
+// ---------------------------------------------------------------------------
+const LEAF_AURA_VERTEX = /* glsl */ `
+  attribute vec3 aDisperse;
+  attribute float aSeed;
+  attribute float aSize;
+  attribute float aTone; // 0 = emerald-mint, 1 = champagne-gold
+
+  uniform float uTime;
+  uniform float uCoalesce;
+  uniform float uOpacity;
+  uniform float uPixelRatio;
+
+  varying float vTone;
+  varying float vAlpha;
+
+  void main() {
+    vTone = aTone;
+    float ease = 1.0 - pow(1.0 - clamp(uCoalesce, 0.0, 1.0), 3.0);
+    vec3 basePos = mix(position + aDisperse, position, ease);
+
+    // Slow organic curl/bob motion around leaves, stem, and under-bud
+    float t = uTime * (0.55 + aSeed * 0.55) + aSeed * 43.0;
+    basePos.x += sin(t) * 0.075 + cos(t * 0.63 + basePos.y * 2.4) * 0.045;
+    basePos.y += sin(t * 0.82 + aSeed * 19.0) * 0.065;
+    basePos.z += cos(t * 0.91 + basePos.x * 2.2) * 0.075;
+
+    vec4 mvPos = modelViewMatrix * vec4(basePos, 1.0);
+    float twinkle = 0.32 + 0.68 * pow(0.5 + 0.5 * sin(uTime * (1.8 + aSeed * 2.8) + aSeed * 62.8), 1.4);
+    vAlpha = twinkle * uOpacity * (0.35 + 0.65 * ease);
+
+    float ptSize = aSize * uPixelRatio * (5.8 / max(-mvPos.z, 0.8));
+    gl_PointSize = clamp(ptSize, 1.4, 9.5 * uPixelRatio) * step(0.005, vAlpha);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const LEAF_AURA_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying float vTone;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha < 0.005) discard;
+    float d = length((gl_PointCoord - 0.5) * 2.0);
+    if (d > 1.0) discard;
+    float bokeh = exp(-d * d * 4.4) * (1.0 - smoothstep(0.66, 1.0, d));
+
+    vec3 emeraldMint = vec3(0.18, 0.98, 0.66); // #5EFFC9 / #B8FFEA
+    vec3 champagne   = vec3(1.00, 0.78, 0.46); // #FFE4B5 / #F2CFA0
+    vec3 col = mix(emeraldMint, champagne, vTone);
+
+    float alpha = bokeh * vAlpha * 0.58;
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(col * 1.15, alpha);
   }
 `;
 
 // ---------------------------------------------------------------------------
 // 4. Dedicated Rose-Petal Stardust Coalescence Layer (9,600+ Particles)
-//    Swirls & crystallizes simultaneously with emerald stem/leaves (0.0s -> 2.4s),
-//    crossfades interior smoothly under dark velvet typography petals (1.95s -> 2.95s),
-//    and retains a subtle shimmering pink-gold highlight tracing petal rims.
 // ---------------------------------------------------------------------------
 const ROSE_PARTICLE_VERTEX = /* glsl */ `
   attribute vec3 aBloomPos;
@@ -183,8 +445,8 @@ const ROSE_PARTICLE_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uCoalesce;
   uniform float uBloomGlobal;
-  uniform float uInteriorFade; // 1.0 during bud assembly -> 0.0 once velvet meshes settle
-  uniform float uRimScale;     // ~0.24 shimmer at bloom -> ~0.04 on macro zoom
+  uniform float uInteriorFade;
+  uniform float uRimScale;
   uniform float uPixelRatio;
 
   varying float vTone;
@@ -197,12 +459,10 @@ const ROSE_PARTICLE_VERTEX = /* glsl */ `
 
     float ease = 1.0 - pow(1.0 - clamp(uCoalesce, 0.0, 1.0), 3.0);
 
-    // Local petal bloom progression so rim stardust tracks unfurling petal lips cleanly
     float localB = clamp((uBloomGlobal - aDelay) / max(1.0 - aDelay, 0.01), 0.0, 1.0);
     float bEase = 1.0 - pow(1.0 - localB, 3.0);
     vec3 targetPos = mix(position, aBloomPos, bEase);
 
-    // Helical cosmic stardust vortex converging into the tall upright rosebud
     float swirlAng = (1.0 - ease) * (2.8 + aSeed * 1.9);
     float cs = cos(swirlAng);
     float sn = sin(swirlAng);
@@ -213,7 +473,6 @@ const ROSE_PARTICLE_VERTEX = /* glsl */ `
     );
     vec3 pos = mix(targetPos + disp, targetPos, ease);
 
-    // Delicate living stardust shimmer drift
     float shimmerDrift = (1.0 - ease) * 0.03 + 0.004;
     pos.x += sin(uTime * 1.4 + aSeed * 41.0) * shimmerDrift;
     pos.y += cos(uTime * 1.1 + aSeed * 29.0) * shimmerDrift;
@@ -242,11 +501,10 @@ const ROSE_PARTICLE_FRAGMENT = /* glsl */ `
     if (d > 1.0) discard;
     float bokeh = exp(-d * d * 4.8) * (1.0 - smoothstep(0.66, 1.0, d));
 
-    // Luminous blush-pink, sakura & ivory-gold stardust (#FF4D8D -> #FF85B8 -> #FFF0F6 / #FFE5C8)
-    vec3 deepRose  = vec3(0.96, 0.09, 0.32);
-    vec3 sakura    = vec3(1.00, 0.28, 0.54);
+    vec3 deepRose   = vec3(0.96, 0.09, 0.32);
+    vec3 sakura     = vec3(1.00, 0.28, 0.54);
     vec3 blushIvory = vec3(1.00, 0.84, 0.91);
-    vec3 ivoryGold = vec3(1.00, 0.78, 0.58);
+    vec3 ivoryGold  = vec3(1.00, 0.78, 0.58);
 
     vec3 col = mix(deepRose, sakura, smoothstep(0.0, 0.55, vTone));
     col = mix(col, mix(blushIvory, ivoryGold, 0.35), smoothstep(0.55, 1.0, vTone));
@@ -259,31 +517,39 @@ const ROSE_PARTICLE_FRAGMENT = /* glsl */ `
 `;
 
 // ---------------------------------------------------------------------------
-// 5. Spiraling Rose-Gold Stardust Trail Shader
+// 5. Upgraded Double-Helix Stardust Ribbon Shader (2,400+ Particles)
+//    Multi-width ribbon blending champagne gold (#FFD89B), sakura blush (#FFB3D6) & ivory cores (#FFF6FA)
 // ---------------------------------------------------------------------------
 const SPIRAL_DUST_VERTEX = /* glsl */ `
   attribute float aSeed;
   attribute float aSize;
   attribute float aTone;
   attribute float aPhase;
+  attribute float aCore;
 
   uniform float uTime;
   uniform float uPixelRatio;
 
   varying float vTone;
+  varying float vCore;
   varying float vAlpha;
 
   void main() {
     vTone = aTone;
+    vCore = aCore;
     vec3 pos = position;
-    float drift = sin(uTime * 0.9 + aPhase * 6.283) * 0.030;
+    float drift = sin(uTime * 0.95 + aPhase * 8.0) * 0.036;
     pos.x += drift;
-    pos.y += cos(uTime * 0.7 + aSeed * 31.0) * 0.022;
-    pos.z += sin(uTime * 0.8 + aSeed * 19.0) * 0.030;
+    pos.y += cos(uTime * 0.72 + aSeed * 31.0) * 0.028;
+    pos.z += sin(uTime * 0.84 + aSeed * 19.0) * 0.036;
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-    vAlpha = 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * (2.4 + aSeed * 3.0) + aSeed * 62.0));
-    gl_PointSize = clamp(aSize * uPixelRatio * (5.5 / max(-mvPos.z, 0.8)), 1.2, 8.2 * uPixelRatio);
+    float pulse = 0.38 + 0.62 * (0.5 + 0.5 * sin(uTime * (2.2 + aSeed * 3.1) + aSeed * 62.0));
+    // Softly taper ribbon tips at bottom & top
+    float endFade = smoothstep(0.0, 0.08, aPhase) * (1.0 - smoothstep(0.92, 1.0, aPhase));
+    vAlpha = pulse * endFade * mix(0.52, 0.96, aCore);
+
+    gl_PointSize = clamp(aSize * uPixelRatio * (5.8 / max(-mvPos.z, 0.8)), 1.3, 9.6 * uPixelRatio);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -291,23 +557,30 @@ const SPIRAL_DUST_VERTEX = /* glsl */ `
 const SPIRAL_DUST_FRAGMENT = /* glsl */ `
   precision highp float;
   varying float vTone;
+  varying float vCore;
   varying float vAlpha;
   uniform float uOpacity;
 
   void main() {
     float d = length((gl_PointCoord - 0.5) * 2.0);
     if (d > 1.0) discard;
-    float bokeh = exp(-d * d * 4.8) * (1.0 - smoothstep(0.66, 1.0, d));
-    vec3 rosePink = vec3(0.95, 0.22, 0.48);
-    vec3 champagne = vec3(1.00, 0.72, 0.44);
-    vec3 blushWhite = vec3(1.00, 0.84, 0.91);
-    vec3 col = mix(rosePink, mix(champagne, blushWhite, 0.5), vTone);
-    gl_FragColor = vec4(col * 1.12, bokeh * vAlpha * uOpacity);
+    float bokeh = exp(-d * d * 4.5) * (1.0 - smoothstep(0.66, 1.0, d));
+
+    vec3 champagne   = vec3(1.00, 0.74, 0.42); // #FFD89B
+    vec3 sakuraBlush = vec3(1.00, 0.46, 0.70); // #FFB3D6
+    vec3 ivorySpark  = vec3(1.00, 0.93, 0.96); // #FFF6FA
+
+    vec3 col = mix(champagne, sakuraBlush, vTone);
+    col = mix(col, ivorySpark, vCore * 0.58);
+
+    float alpha = bokeh * vAlpha * uOpacity * mix(0.45, 0.78, vCore);
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(col * (1.05 + 0.30 * vCore), alpha);
   }
 `;
 
 // ---------------------------------------------------------------------------
-// 6. Dark Velvet Center Receptacle Blocker Shader (ZERO Hollow Center Hole!)
+// 6. Soft Rounded Dark-Velvet Inner Core Vortex Blocker (#12030C — ZERO Cone Peak!)
 // ---------------------------------------------------------------------------
 const CORE_BLOCKER_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -325,9 +598,9 @@ const CORE_BLOCKER_FRAGMENT = /* glsl */ `
 
   void main() {
     if (uMeshReveal < 0.01) discard;
-    vec3 deepVelvet = vec3(0.0055, 0.0005, 0.0032); // #090207 linear
-    vec3 roseHeart  = vec3(0.045, 0.003, 0.018);    // deep dark crimson core
-    vec3 col = mix(deepVelvet, roseHeart, smoothstep(0.2, 1.0, vUv.y));
+    vec3 deepVelvet = vec3(0.0065, 0.0006, 0.0042); // #12030C linear
+    vec3 roseVortex = vec3(0.0320, 0.0022, 0.0145);
+    vec3 col = mix(deepVelvet, roseVortex, smoothstep(0.15, 0.95, vUv.y));
     col += vec3(0.55, 0.09, 0.24) * uCoreGlow * 0.55;
     gl_FragColor = vec4(col, clamp(uMeshReveal, 0.0, 1.0));
   }
@@ -335,10 +608,10 @@ const CORE_BLOCKER_FRAGMENT = /* glsl */ `
 
 // ---------------------------------------------------------------------------
 // 7. Typography-Textured Curved Rose Petal Shader (THE HERO VISUAL)
-//    - Inward bud cupping when closed (height > width upright bud at t = 2.5s)
-//    - Deep dark velvet burgundy-black base (#090207 -> #180410, ~94% opaque)
-//    - ZERO harsh wireframe/white border lines; soft rosy inner rim glow (#D64278)
-//    - Upright text on BOTH outer convex face AND inner concave bowl (!gl_FrontFacing)
+//    - Distance-adaptive calligraphy luminance (uZoomClarity):
+//      Far view: lush dark-velvet crimson-rose petals dusted with subtle shimmering starlight
+//                (eliminating any harsh white-striped look!)
+//      Close/macro view: razor-sharp, luminous 143-language calligraphy against deep #12030C velvet
 // ---------------------------------------------------------------------------
 const TYPO_PETAL_VERTEX = /* glsl */ `
   uniform float uTime;
@@ -355,15 +628,15 @@ const TYPO_PETAL_VERTEX = /* glsl */ `
     vec3 pos = position;
     vec3 norm = normal;
 
-    // 1. Inward bud cupping when closed (uBloom = 0) -> tall upright tulip-rosebud silhouette!
+    // 1. Inward bud cupping when closed (uBloom = 0) -> tall upright tulip-rosebud silhouette
     float budCupMask = smoothstep(0.38, 1.0, uv.y);
-    float inwardBudCup = (1.0 - uBloom) * budCupMask * budCupMask * (0.11 + uTier * 0.10);
+    float inwardBudCup = (1.0 - uBloom) * budCupMask * budCupMask * (0.10 + uTier * 0.10);
     pos.z -= inwardBudCup;
 
-    // 2. Graceful reflexed lip curl as the rose blooms open (deep chalice, NEVER flat saucer!)
+    // 2. Graceful reflexed lip curl as the rose blooms open (deep chalice, NEVER flat saucer)
     float lipMask = smoothstep(0.58, 1.0, uv.y);
     float edgeMask = 0.60 + 0.40 * abs(uv.x * 2.0 - 1.0);
-    float curlStrength = uBloom * (0.024 + uTier * 0.115);
+    float curlStrength = uBloom * (0.022 + uTier * 0.115);
 
     pos.z += lipMask * lipMask * curlStrength * edgeMask;
     pos.y -= lipMask * lipMask * lipMask * curlStrength * 0.30;
@@ -387,6 +660,7 @@ const TYPO_PETAL_FRAGMENT = /* glsl */ `
   uniform sampler2D uTextMap;
   uniform float uTier;
   uniform float uMeshReveal;
+  uniform float uZoomClarity; // 0.0 = far velvet bloom -> 1.0 = razor-sharp macro zoom
   uniform float uTime;
   uniform float uCoreGlow;
 
@@ -401,47 +675,62 @@ const TYPO_PETAL_FRAGMENT = /* glsl */ `
     if (!gl_FrontFacing) N = -N;
     vec3 V = normalize(cameraPosition - vWorldPos);
 
-    // 1. Deep velvet burgundy-black base (#070105 -> #16030E) — opaque Z-buffered once revealed!
-    vec3 velvetBlack = vec3(0.0040, 0.0004, 0.0024); // #070105 linear
-    vec3 velvetBody  = vec3(0.0200, 0.0014, 0.0090); // #16030E linear
-    vec3 rosyRimTint = vec3(0.6600, 0.0480, 0.1850); // #D64278 linear subtle velvet edge warmth
+    // 1. Rich dark-velvet crimson-rose base (#12030C deep vortex -> velvety rose crown)
+    vec3 deepVortex   = vec3(0.0058, 0.0005, 0.0036); // #12030C linear
+    vec3 velvetCrimson = vec3(0.0520, 0.0035, 0.0200); // richer dark crimson velvet for far readability
+    vec3 macroVelvet  = vec3(0.0190, 0.0014, 0.0095); // deep contrast dark velvet on macro zoom
+    vec3 rosyRimTint  = vec3(0.6200, 0.0480, 0.1750);
 
-    float topGrad = smoothstep(0.10, 0.96, vUv.y);
+    float topGrad = smoothstep(0.08, 0.96, vUv.y);
     float sideEdge = abs(vUv.x * 2.0 - 1.0);
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.2);
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
 
-    // Subtle velvety rosy warmth near petal crown & grazing angle — ZERO bright pink bands or grid edges!
-    float softLipWarmth = smoothstep(0.78, 1.0, vUv.y) * 0.26 + smoothstep(0.86, 1.0, sideEdge) * topGrad * 0.14;
-    vec3 petalBase = mix(velvetBlack, velvetBody, topGrad);
-    petalBase = mix(petalBase, rosyRimTint, clamp(softLipWarmth * 0.42 + fresnel * 0.14 * topGrad, 0.0, 0.34));
+    // Subtle soft shading from inner core outward so inner vortex stays rich deep velvet (#12030C)
+    float coreDepthShade = mix(0.62, 1.0, smoothstep(0.0, 0.24, uTier));
+    vec3 bodyCol = mix(velvetCrimson, macroVelvet, uZoomClarity);
 
-    // 2. Concave-bowl upright UV mapping:
-    //    - Outer convex face (gl_FrontFacing): vUv.y = 1 is up, vUv.x = 0->1 is L->R
-    //    - Inner concave bowl (!gl_FrontFacing): vUv.y = 0 (rose heart) is higher on screen than vUv.y = 1 (front lip),
-    //      while vUv.x = 0->1 stays L->R! Flipping Y on !gl_FrontFacing keeps all front bowl calligraphy right-side-up!
+    // Gentle overhead velvet lighting across curved petals (sculpted 3D depth without harsh stripes)
+    vec3 keyDir = normalize(vec3(0.25, 0.88, 0.42));
+    float diff = 0.55 + 0.45 * max(dot(N, keyDir), 0.0);
+
+    float softLipWarmth = smoothstep(0.76, 1.0, vUv.y) * 0.28 + smoothstep(0.86, 1.0, sideEdge) * topGrad * 0.14;
+    vec3 petalBase = mix(deepVortex, bodyCol * diff, topGrad) * coreDepthShade;
+    petalBase = mix(
+      petalBase,
+      rosyRimTint * coreDepthShade,
+      clamp(softLipWarmth * mix(0.46, 0.28, uZoomClarity) + fresnel * mix(0.20, 0.10, uZoomClarity) * topGrad, 0.0, 0.40)
+    );
+
+    // 2. Concave-bowl upright UV mapping (both outer convex AND inner concave bowl read right-side-up!)
     vec2 textUv = gl_FrontFacing ? vUv : vec2(vUv.x, 1.0 - vUv.y);
 
     vec4 textSample = texture2D(uTextMap, textUv);
     float textMask = textSample.a;
 
-    // Crisp luminous blush-white & sakura-pink calligraphy (#FF9EC7 -> #FFF2F8)
-    vec3 sakuraText = vec3(0.98, 0.32, 0.58);
-    vec3 blushText  = vec3(1.00, 0.88, 0.94);
+    // Distance-adaptive text luminance & tint:
+    // Far view (uZoomClarity = 0): soft rose-gold starlight dust woven into crimson velvet (no stark white stripes)
+    // Macro zoom (uZoomClarity = 1): crisp bright blush-white & sakura calligraphy
+    vec3 farStarDust = vec3(0.76, 0.22, 0.42);
+    vec3 sakuraText  = vec3(0.98, 0.34, 0.58);
+    vec3 blushText   = vec3(1.00, 0.90, 0.95);
 
-    float subtleShimmer = 0.93 + 0.07 * sin(vUv.x * 16.0 + vUv.y * 14.0 + uTime * 1.5);
-    vec3 textTint = mix(sakuraText, blushText, 0.35 + 0.45 * topGrad);
-    vec3 textGlow = mix(textTint, textSample.rgb * 1.10, 0.62) * subtleShimmer;
+    float subtleShimmer = 0.92 + 0.08 * sin(vUv.x * 16.0 + vUv.y * 14.0 + uTime * 1.5);
+    vec3 closeTextTint = mix(sakuraText, blushText, 0.38 + 0.46 * topGrad);
+    vec3 closeTextGlow = mix(closeTextTint, textSample.rgb * 1.12, 0.65);
+
+    vec3 farTextGlow = mix(farStarDust, textSample.rgb * 0.72, 0.42) * (0.72 + 0.22 * topGrad);
+
+    vec3 textCol = mix(farTextGlow, closeTextGlow, uZoomClarity) * subtleShimmer * mix(0.78, 1.0, coreDepthShade);
+    float textBlend = clamp(textMask * mix(0.56, 1.14, uZoomClarity), 0.0, 1.0);
 
     // Gentle deep velvet inner rose ember (warms during Step Inside dive)
-    float coreProx = exp(-length(vWorldPos - vec3(0.0, 0.68, 0.0)) * 2.8);
-    vec3 innerEmber = vec3(0.78, 0.14, 0.34) * coreProx * (0.07 + uCoreGlow * 0.72);
+    float coreProx = exp(-length(vWorldPos - vec3(0.0, 0.62, 0.0)) * 2.8);
+    vec3 innerEmber = vec3(0.76, 0.14, 0.34) * coreProx * (0.05 + uCoreGlow * 0.74);
 
-    // Subtle soft velvet sheen at grazing angle (never turns grazing petals into bright pink bands)
-    vec3 velvetSheen = rosyRimTint * fresnel * 0.10;
+    vec3 velvetSheen = rosyRimTint * fresnel * mix(0.15, 0.08, uZoomClarity) * coreDepthShade;
 
-    vec3 finalCol = mix(petalBase, textGlow, clamp(textMask * 1.12, 0.0, 1.0)) + velvetSheen + innerEmber;
+    vec3 finalCol = mix(petalBase, textCol, textBlend) + velvetSheen + innerEmber;
 
-    // 100% opaque velvet once uMeshReveal = 1.0 — zero back-petal text ghosting!
     float alpha = clamp(uMeshReveal, 0.0, 1.0);
     if (alpha < 0.01) discard;
 
@@ -451,35 +740,32 @@ const TYPO_PETAL_FRAGMENT = /* glsl */ `
 
 /**
  * Evaluates a point on a sculpted obovate rose petal surface at (uNorm in [0,1], v in [0,1]).
- * Shared by both mesh construction and the 9,600-particle rose-petal coalescence sampler!
  */
 function evalPetalSurfacePoint(uNorm, v, tierFrac, widthScale, heightScale, cupSpan) {
   const u = uNorm * 2.0 - 1.0;
 
-  // Tall obovate rose petal profile (compact conical calyx base -> lush rounded crown)
-  const baseTaper = Math.pow(Math.sin(Math.pow(v, 0.60) * Math.PI * 0.95), 0.68);
-  const upperFull = 0.24 + 0.80 * THREE.MathUtils.smoothstep(v, 0.0, 0.56);
+  // Rounded lush obovate rose petal crown (softly rounded top even on inner vortex petals)
+  const baseTaper = Math.pow(Math.sin(Math.pow(v, 0.58) * Math.PI * 0.96), 0.66);
+  const upperFull = 0.26 + 0.78 * THREE.MathUtils.smoothstep(v, 0.0, 0.54);
   const halfWidth = widthScale * baseTaper * upperFull;
 
-  const y = v * heightScale * (1.0 - 0.055 * v * v);
-  const bellyBow = Math.sin(v * Math.PI * 0.88) * (0.10 + tierFrac * 0.13);
+  const y = v * heightScale * (1.0 - 0.065 * v * v);
+  const bellyBow = Math.sin(v * Math.PI * 0.88) * (0.095 + tierFrac * 0.13);
   const wrapRadius = Math.max(0.11, halfWidth / Math.max(0.32, cupSpan));
 
   const theta = u * cupSpan * (0.44 + 0.56 * baseTaper);
   const x = Math.sin(theta) * wrapRadius;
   const cupZ = (Math.cos(theta) - 1.0) * wrapRadius * (0.86 - tierFrac * 0.22);
 
-  // Delicate rose crown wave
+  // Softly rounded petal crown (zero pointy triangular apex on inner vortex)
+  const crownRound = -Math.pow(v, 3.0) * 0.018 * (1.0 - u * u) * (1.0 - tierFrac);
   const crownWave =
-    Math.pow(v, 2.8) * (0.022 * Math.cos(u * Math.PI) - 0.010 * Math.cos(u * Math.PI * 2.0));
+    Math.pow(v, 2.8) * (0.020 * Math.cos(u * Math.PI) - 0.010 * Math.cos(u * Math.PI * 2.0)) * tierFrac;
   const z = bellyBow + cupZ + Math.pow(v, 2.2) * (0.026 + tierFrac * 0.04) * (u * u);
 
-  return [x, y + crownWave, z];
+  return [x, y + crownWave + crownRound, z];
 }
 
-/**
- * Generates an organically cupped, tall upright sculpted rose petal BufferGeometry.
- */
 function createTypographyPetalGeometry(tierFrac, widthScale, heightScale, cupSpan) {
   const segU = 22;
   const segV = 24;
@@ -525,12 +811,7 @@ function createTypographyPetalGeometry(tierFrac, widthScale, heightScale, cupSpa
 }
 
 /**
- * Generates 8 distinct high-DPI 2048x2048 aspect-matched petal typography CanvasTextures:
- * - Partitions all 143 languages cleanly across 8 textures (~18 languages per texture)
- * - Draws 15 generously spaced rows at large, magazine-sharp 52-68px font size
- * - Applies horizontal UV aspect pre-compensation (scaleX = 0.82) so glyphs NEVER stretch horizontally
- * - ZERO canvas grid/stroke lines; hero variants (0, 1, 2) spotlight Urdu, Japanese, I love you,
- *   Je t'aime, Arabic, Te amo, and Ich liebe dich prominently!
+ * Generates 8 distinct high-DPI 2048x2048 aspect-matched 143-language petal textures.
  */
 function createPetalTypographyTexture(variantIdx, maxAniso) {
   const size = 2048;
@@ -547,7 +828,6 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
     .map((c) => LOVE_LANGUAGES.find((e) => e.code === c))
     .filter(Boolean);
 
-  // Partition all 143 languages across 8 textures (~18 unique languages per texture)
   const chunkSize = Math.ceil(LOVE_LANGUAGES.length / TEXTURE_VARIANT_COUNT);
   const startIdx = variantIdx * chunkSize;
   const bucket = [];
@@ -556,9 +836,6 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
   }
 
   const isHeroVariant = variantIdx < 3;
-
-  // Horizontal aspect pre-compensation: petal crown physical width/height is ~1.22:1 on UV square,
-  // so pre-scaling canvas X by 0.82 yields true 1:1 unstretched character proportions in 3D!
   const aspectComp = 0.82;
   const virtualW = Math.ceil(size / aspectComp);
 
@@ -574,7 +851,6 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
     const y = padTop + row * rowStep;
     const isCentralBand = row >= 2 && row <= 12;
 
-    // Stagger horizontal starting phase cleanly across rows
     let x = 28 - ((row * 163 + variantIdx * 239) % 140);
     let slotIdx = 0;
 
@@ -624,7 +900,6 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
       const metrics = ctx.measureText(item.phrase);
       const wordW = Math.max(100, metrics.width);
 
-      // Luminous blush-white & sakura-pink contrast with soft calligraphic glow
       if (isHeroSpotlight) {
         ctx.fillStyle = '#FFF4FA';
         ctx.shadowColor = 'rgba(255, 145, 200, 0.90)';
@@ -659,19 +934,39 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
 }
 
 /**
- * Builds the dense 11,800-particle luminous mint-emerald botanical cloud:
- * - ~2,400 particles along the slender S-curved stem
- * - ~1,050 particles forming a solid sculpted cupped calyx receptacle beneath the bud
- * - ~1,100 particles forming 5 hugging pointed sepals curving out from the calyx rim
- * - ~7,250 particles forming 3 angled pointed rose leaves + petioles with glowing midrib
- *   & 5 pinnate lateral veins per side
+ * Shared S-curved rose stem spine used by both emerald foliage and floating leaf-aura halo.
  */
-function buildEmeraldStemAndLeavesGeometry() {
+function createRoseStemCurve() {
+  return new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.0, -0.04, 0.0),
+    new THREE.Vector3(-0.042, -0.58, 0.018),
+    new THREE.Vector3(-0.052, -1.16, -0.018),
+    new THREE.Vector3(0.038, -1.72, 0.012),
+    new THREE.Vector3(0.01, -2.20, 0.0),
+  ]);
+}
+
+const LEAF_SPECS = [
+  { uStem: 0.28, dirX: 1, len: 0.96, maxW: 0.29, pitch: 0.22, yaw: -0.18, count: 4400 }, // larger upper-right
+  { uStem: 0.52, dirX: -1, len: 0.84, maxW: 0.25, pitch: 0.05, yaw: 0.22, count: 3900 }, // medium mid-left
+  { uStem: 0.76, dirX: 1, len: 0.58, maxW: 0.17, pitch: 0.46, yaw: -0.12, count: 2810 }, // smaller lower-right
+];
+
+/**
+ * Builds the heavy 18,400-particle luminous emerald botanical cloud:
+ * - 3,400 particles along the slender S-curved stem
+ * - 1,800 particles forming a solid sculpted cupped calyx receptacle beneath the bud
+ * - 1,850 particles forming 5 hugging pointed sepals curving out from the calyx rim
+ * - 11,350 particles forming 3 lush veined leaves + petioles with glowing borders,
+ *   midrib, 5 lateral pinnate veins per side, and warm champagne-gold glint accents (#FFE4B5)
+ */
+function buildEmeraldStemAndLeavesGeometry(stemCurve) {
   const positions = [];
   const disperses = [];
   const seeds = [];
   const sizes = [];
   const edges = [];
+  const goldGlints = [];
 
   let rng = 1432026;
   const rand = () => {
@@ -679,7 +974,7 @@ function buildEmeraldStemAndLeavesGeometry() {
     return rng / 4294967296;
   };
 
-  const pushPoint = (x, y, z, edgeVal, sizeVal) => {
+  const pushPoint = (x, y, z, edgeVal, sizeVal, allowGold = true) => {
     positions.push(x, y, z);
     const th = rand() * Math.PI * 2;
     const rad = 0.72 + rand() * 1.65;
@@ -687,98 +982,84 @@ function buildEmeraldStemAndLeavesGeometry() {
     seeds.push(rand());
     sizes.push(sizeVal);
     edges.push(edgeVal);
+    goldGlints.push(allowGold && rand() < 0.068 ? 1.0 : 0.0);
   };
 
-  // 1. Slender S-curved rose stem (y: -2.20 -> -0.04) — 2,400 dense particles
-  const stemCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.0, -0.04, 0.0),
-    new THREE.Vector3(-0.042, -0.58, 0.018),
-    new THREE.Vector3(-0.052, -1.16, -0.018),
-    new THREE.Vector3(0.038, -1.72, 0.012),
-    new THREE.Vector3(0.01, -2.20, 0.0),
-  ]);
-
-  const stemCount = 2400;
+  // 1. Slender S-curved rose stem — 3,400 dense glowing particles
+  const stemCount = 3400;
   for (let i = 0; i < stemCount; i += 1) {
     const u = i / (stemCount - 1);
     const pt = stemCurve.getPoint(u);
-    const neckFlare = THREE.MathUtils.smoothstep(0.14 - u, 0.0, 0.14) * 0.036;
-    const rTube = THREE.MathUtils.lerp(0.038, 0.016, u) + neckFlare;
+    const neckFlare = THREE.MathUtils.smoothstep(0.14 - u, 0.0, 0.14) * 0.038;
+    const rTube = THREE.MathUtils.lerp(0.040, 0.017, u) + neckFlare;
     const ang = rand() * Math.PI * 2;
     const radial = Math.pow(rand(), 0.40) * rTube;
-    const isRim = radial > rTube * 0.62 ? 0.96 : 0.54;
+    const isRim = radial > rTube * 0.60 ? 0.96 : 0.56;
     pushPoint(
       pt.x + Math.cos(ang) * radial,
       pt.y + (rand() - 0.5) * 0.012,
       pt.z + Math.sin(ang) * radial,
       isRim,
-      1.35 + rand() * 1.65
+      1.55 + rand() * 1.85
     );
   }
 
-  // 2. Solid sculpted conical calyx receptacle cup beneath the bud (y: -0.17 -> +0.06) — 1,050 particles
-  const calyxCupCount = 1050;
+  // 2. Solid sculpted conical calyx receptacle cup beneath the bud — 1,800 particles
+  const calyxCupCount = 1800;
   for (let i = 0; i < calyxCupCount; i += 1) {
-    const v = Math.pow(rand(), 0.78); // 0 = lower neck -> 1 = upper calyx rim hugging rosebud
+    const v = Math.pow(rand(), 0.78);
     const y = THREE.MathUtils.lerp(-0.17, 0.06, v);
-    const maxR = THREE.MathUtils.lerp(0.042, 0.195, Math.pow(v, 0.75));
+    const maxR = THREE.MathUtils.lerp(0.044, 0.20, Math.pow(v, 0.75));
     const ang = rand() * Math.PI * 2;
-    // Dense solid core + bright sculpted outer cup shell
-    const radial = rand() < 0.65 ? maxR * (0.78 + rand() * 0.22) : maxR * Math.sqrt(rand()) * 0.80;
-    const isRim = v > 0.72 || radial > maxR * 0.82 ? 0.98 : 0.62;
+    const radial = rand() < 0.68 ? maxR * (0.76 + rand() * 0.24) : maxR * Math.sqrt(rand()) * 0.78;
+    const isRim = v > 0.70 || radial > maxR * 0.80 ? 0.98 : 0.64;
     pushPoint(
       Math.cos(ang) * radial,
       y,
       Math.sin(ang) * radial,
       isRim,
-      1.45 + rand() * 1.85
+      1.65 + rand() * 2.05
     );
   }
 
-  // 3. 5 hugging pointed sepals emerging from calyx rim — 1,100 particles (220 each)
+  // 3. 5 hugging pointed sepals emerging from calyx rim — 1,850 particles (370 each)
   for (let s = 0; s < 5; s += 1) {
     const az = (s / 5) * Math.PI * 2 + 0.34;
     const cosA = Math.cos(az);
     const sinA = Math.sin(az);
-    for (let j = 0; j < 220; j += 1) {
+    for (let j = 0; j < 370; j += 1) {
       const v = Math.pow(rand(), 0.85);
-      const spread = 0.12 + v * 0.44;
+      const spread = 0.12 + v * 0.45;
       const archY = 0.03 + Math.sin(v * Math.PI * 0.82) * 0.078 - Math.pow(v, 1.55) * 0.21;
-      const halfW = 0.072 * (1.0 - v * 0.92) * Math.sin(Math.pow(v, 0.42) * Math.PI * 0.92);
-      const uFrac = rand() < 0.34 ? (rand() < 0.5 ? -1 : 1) * (0.82 + rand() * 0.18) : rand() * 2 - 1;
+      const halfW = 0.074 * (1.0 - v * 0.92) * Math.sin(Math.pow(v, 0.42) * Math.PI * 0.92);
+      const uFrac = rand() < 0.35 ? (rand() < 0.5 ? -1 : 1) * (0.80 + rand() * 0.20) : rand() * 2 - 1;
       const u = uFrac * halfW;
       const px = cosA * spread - sinA * u;
       const pz = sinA * spread + cosA * u;
-      const edge = Math.abs(uFrac) > 0.76 || v > 0.76 ? 1.0 : 0.62;
-      pushPoint(px, archY, pz, edge, 1.35 + rand() * 1.65);
+      const edge = Math.abs(uFrac) > 0.74 || v > 0.76 ? 1.0 : 0.64;
+      pushPoint(px, archY, pz, edge, 1.55 + rand() * 1.85);
     }
   }
 
-  // 4. Three distinct sculpted pointed rose leaves with glowing midrib + 5 lateral veins + petioles — 7,250 particles
-  const leaves = [
-    { uStem: 0.28, dirX: 1, len: 0.96, maxW: 0.29, pitch: 0.22, yaw: -0.18, count: 2800 }, // larger upper-right
-    { uStem: 0.52, dirX: -1, len: 0.84, maxW: 0.25, pitch: 0.05, yaw: 0.22, count: 2500 }, // medium mid-left
-    { uStem: 0.76, dirX: 1, len: 0.58, maxW: 0.17, pitch: 0.46, yaw: -0.12, count: 1800 }, // smaller lower-right
-  ];
-
-  leaves.forEach((leaf) => {
+  // 4. Three lush pointed rose leaves with glowing midrib, 5 lateral veins & petioles — 11,350 particles
+  LEAF_SPECS.forEach((leaf) => {
     const origin = stemCurve.getPoint(leaf.uStem);
     const cosY = Math.cos(leaf.yaw);
     const sinY = Math.sin(leaf.yaw);
     const petioleLen = 0.085;
 
-    // Short slender petiole connecting stem cleanly to leaf base (50 particles each)
-    for (let p = 0; p < 50; p += 1) {
-      const t = p / 49;
+    // Slender glowing petiole connecting stem cleanly to leaf base (80 particles each)
+    for (let p = 0; p < 80; p += 1) {
+      const t = p / 79;
       const lx = t * petioleLen * leaf.dirX;
       const ly = t * 0.025;
-      const lz = (rand() - 0.5) * 0.012;
+      const lz = (rand() - 0.5) * 0.013;
       pushPoint(
         origin.x + lx * cosY - lz * sinY,
-        origin.y + ly + (rand() - 0.5) * 0.012,
+        origin.y + ly + (rand() - 0.5) * 0.013,
         origin.z + lx * sinY + lz * cosY,
-        0.90,
-        1.3 + rand() * 1.4
+        0.92,
+        1.50 + rand() * 1.60
       );
     }
 
@@ -788,26 +1069,26 @@ function buildEmeraldStemAndLeavesGeometry() {
       let uFrac;
       let edgeVal;
 
-      if (roll < 0.20) {
-        // Crisp luminous pointed leaf border
+      if (roll < 0.21) {
         uFrac = (rand() < 0.5 ? -1 : 1) * (0.88 + rand() * 0.12);
         edgeVal = 1.0;
-      } else if (roll < 0.34) {
-        // Bright dense central midrib vein
+      } else if (roll < 0.35) {
         uFrac = (rand() - 0.5) * 0.10;
-        edgeVal = 0.96;
-      } else if (roll < 0.54) {
-        // 5 angled pinnate lateral veins branching smoothly from midrib toward margins
+        edgeVal = 0.97;
+      } else if (roll < 0.55) {
         const veinIdx = Math.floor(rand() * 5);
         const side = rand() < 0.5 ? -1 : 1;
         const alongVein = 0.06 + rand() * 0.86;
         uFrac = side * alongVein;
-        v = THREE.MathUtils.clamp(0.14 + veinIdx * 0.145 + alongVein * 0.24 + (rand() - 0.5) * 0.018, 0.04, 0.96);
-        edgeVal = 0.86;
+        v = THREE.MathUtils.clamp(
+          0.14 + veinIdx * 0.145 + alongVein * 0.24 + (rand() - 0.5) * 0.018,
+          0.04,
+          0.96
+        );
+        edgeVal = 0.88;
       } else {
-        // Dense lush interior lamina fill
         uFrac = (rand() * 2 - 1) * 0.90;
-        edgeVal = 0.48 + Math.abs(uFrac) * 0.24;
+        edgeVal = 0.50 + Math.abs(uFrac) * 0.26;
       }
 
       const widthEnv = Math.sin(Math.pow(v, 0.66) * Math.PI) * leaf.maxW;
@@ -816,7 +1097,7 @@ function buildEmeraldStemAndLeavesGeometry() {
         0.02 + Math.sin(v * Math.PI * 0.85) * 0.14 + v * leaf.pitch * leaf.len * 0.48 - v * v * 0.08;
       const bladeW = uFrac * widthEnv;
 
-      // Tilt leaf surface normal upward & forward so broad veined emerald leaves read lush from BOTH side & 3/4 views
+      // Upward-forward leaf normal so veined emerald leaves stay broad in BOTH side & 3/4 views
       const bladeRoll = -0.44;
       const tiltedY = bladeW * Math.sin(bladeRoll) + (1.0 - uFrac * uFrac) * -0.022;
       const tiltedZ = bladeW * Math.cos(bladeRoll);
@@ -826,7 +1107,7 @@ function buildEmeraldStemAndLeavesGeometry() {
       const wz = origin.z + rx * sinY + tiltedZ * cosY;
       const wy = origin.y + archY + tiltedY;
 
-      pushPoint(wx, wy, wz, edgeVal, 1.30 + rand() * 1.75);
+      pushPoint(wx, wy, wz, edgeVal, 1.50 + rand() * 1.95);
     }
   });
 
@@ -836,56 +1117,133 @@ function buildEmeraldStemAndLeavesGeometry() {
   geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
   geo.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1));
   geo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edges, 1));
+  geo.setAttribute('aGoldGlint', new THREE.Float32BufferAttribute(goldGlints, 1));
   return geo;
 }
 
 /**
- * Transforms a local petal vertex (px, py, pz) into roseRoot space for a given tilt angle & bloom state.
+ * Builds the dedicated 2,650-particle Floating Leaf-Aura & Fairy-Dust Halo drifting around
+ * the 3 leaves, stem, and under-bud area in shimmering emerald-mint & warm champagne-gold.
+ */
+function buildLeafAuraGeometry(stemCurve, count = 2650) {
+  const positions = new Float32Array(count * 3);
+  const disperses = new Float32Array(count * 3);
+  const seeds = new Float32Array(count);
+  const sizes = new Float32Array(count);
+  const tones = new Float32Array(count);
+
+  let rng = 5511993;
+  const rand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
+  for (let i = 0; i < count; i += 1) {
+    let x;
+    let y;
+    let z;
+    const zone = rand();
+
+    if (zone < 0.56) {
+      // Soft glowing aura enveloping the 3 veined leaves
+      const leaf = LEAF_SPECS[Math.floor(rand() * LEAF_SPECS.length)];
+      const origin = stemCurve.getPoint(leaf.uStem);
+      const v = rand();
+      const cosY = Math.cos(leaf.yaw);
+      const sinY = Math.sin(leaf.yaw);
+      const rx = (0.08 + v * leaf.len) * leaf.dirX;
+      const archY = 0.02 + Math.sin(v * Math.PI * 0.85) * 0.14 + v * leaf.pitch * leaf.len * 0.45;
+      const spreadR = 0.12 + rand() * 0.36;
+      const th = rand() * Math.PI * 2;
+      x = origin.x + rx * cosY + Math.cos(th) * spreadR;
+      y = origin.y + archY + (rand() - 0.5) * 0.34;
+      z = origin.z + rx * sinY + Math.sin(th) * spreadR;
+    } else if (zone < 0.80) {
+      // Fairy-dust halo hugging the curved stem
+      const u = rand();
+      const pt = stemCurve.getPoint(u);
+      const r = 0.08 + Math.pow(rand(), 0.65) * 0.44;
+      const th = rand() * Math.PI * 2;
+      x = pt.x + Math.cos(th) * r;
+      y = pt.y + (rand() - 0.5) * 0.18;
+      z = pt.z + Math.sin(th) * r;
+    } else {
+      // Delicate shimmering mist right beneath the calyx & lower rosebud
+      const r = 0.18 + Math.pow(rand(), 0.7) * 0.78;
+      const th = rand() * Math.PI * 2;
+      x = Math.cos(th) * r;
+      y = -0.32 + rand() * 0.64;
+      z = Math.sin(th) * r;
+    }
+
+    const i3 = i * 3;
+    positions[i3] = x;
+    positions[i3 + 1] = y;
+    positions[i3 + 2] = z;
+
+    const dTh = rand() * Math.PI * 2;
+    const dRad = 0.65 + rand() * 1.45;
+    disperses[i3] = Math.cos(dTh) * dRad;
+    disperses[i3 + 1] = (rand() - 0.45) * 1.4;
+    disperses[i3 + 2] = Math.sin(dTh) * dRad;
+
+    seeds[i] = rand();
+    sizes[i] = 1.25 + Math.pow(rand(), 1.5) * 2.85;
+    // 55% emerald-mint fairy dust, 45% warm champagne-gold glints
+    tones[i] = rand() < 0.45 ? 0.85 + rand() * 0.15 : rand() * 0.35;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aDisperse', new THREE.BufferAttribute(disperses, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute('aTone', new THREE.BufferAttribute(tones, 1));
+  return geo;
+}
+
+/**
+ * Transforms a local petal vertex into roseRoot space for a given tilt angle & bloom state.
  */
 function transformPetalPoint(px, py, pz, cfg, uBloom, tiltAngle) {
   let x = px * cfg.scale;
   let y = py * cfg.scale;
   let z = pz * cfg.scale;
 
-  // Match vertex shader inward bud cupping & bloom lip curl
   const v = cfg.vSample;
   const uNorm = cfg.uSample;
   const budCupMask = THREE.MathUtils.smoothstep(v, 0.38, 1.0);
-  const inwardBudCup = (1.0 - uBloom) * budCupMask * budCupMask * (0.11 + cfg.f * 0.10) * cfg.scale;
+  const inwardBudCup = (1.0 - uBloom) * budCupMask * budCupMask * (0.10 + cfg.f * 0.10) * cfg.scale;
   z -= inwardBudCup;
 
   const lipMask = THREE.MathUtils.smoothstep(v, 0.58, 1.0);
   const edgeMask = 0.60 + 0.40 * Math.abs(uNorm * 2.0 - 1.0);
-  const curlStrength = uBloom * (0.024 + cfg.f * 0.115) * cfg.scale;
+  const curlStrength = uBloom * (0.022 + cfg.f * 0.115) * cfg.scale;
   z += lipMask * lipMask * curlStrength * edgeMask;
   y -= lipMask * lipMask * lipMask * curlStrength * 0.30;
 
-  // Mesh Z roll
   const cz = Math.cos(cfg.rotZ);
   const sz = Math.sin(cfg.rotZ);
   const rx = x * cz - y * sz;
   const ry = x * sz + y * cz;
   const rz = z;
 
-  // Pivot X tilt
   const cx = Math.cos(tiltAngle);
   const sx = Math.sin(tiltAngle);
   const tx = rx;
   const ty = cfg.baseY + (ry * cx - rz * sx);
   const tz = cfg.baseRadius + (ry * sx + rz * cx);
 
-  // Azimuth Y rotation
   const ca = Math.cos(cfg.azimuth);
   const sa = Math.sin(cfg.azimuth);
   return [tx * ca + tz * sa, ty, -tx * sa + tz * ca];
 }
 
 /**
- * Builds the dedicated 9,600+ luminous pink & ivory-gold rose-petal stardust cloud
- * mapped directly onto the sculpted 3D surfaces of all 54 petals (~68% body, ~32% rim).
+ * Builds the dedicated 9,600+ luminous pink & ivory-gold rose-petal stardust coalescence cloud.
  */
 function buildRosePetalParticleGeometry(petalConfigs, tierSpecs) {
-  const perPetal = 178; // 54 * 178 = 9,612 luminous rose-petal stardust particles!
+  const perPetal = 178; // 54 * 178 = 9,612 luminous rose-petal stardust particles
   const total = petalConfigs.length * perPetal;
 
   const budPositions = new Float32Array(total * 3);
@@ -913,7 +1271,6 @@ function buildRosePetalParticleGeometry(petalConfigs, tierSpecs) {
       let uNorm;
       let v;
       if (isRim) {
-        // Concentrate 32% along upper petal lip and glowing outer edges
         if (rand() < 0.72) {
           uNorm = 0.06 + rand() * 0.88;
           v = 0.88 + rand() * 0.12;
@@ -976,14 +1333,16 @@ function buildRosePetalParticleGeometry(petalConfigs, tierSpecs) {
 }
 
 /**
- * Builds the graceful spiraling rose-gold stardust trail curving up around stem & rose.
+ * Builds the upgraded 2,400-particle multi-width Double-Helix Stardust Ribbon
+ * weaving gracefully past the leaves and up around the blooming petals.
  */
-function buildSpiralStardustGeometry(count = 560) {
+function buildDoubleHelixStardustGeometry(count = 2400) {
   const positions = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
   const sizes = new Float32Array(count);
   const tones = new Float32Array(count);
   const phases = new Float32Array(count);
+  const cores = new Float32Array(count);
 
   let rng = 998877;
   const rand = () => {
@@ -992,20 +1351,46 @@ function buildSpiralStardustGeometry(count = 560) {
   };
 
   for (let i = 0; i < count; i += 1) {
-    const t = i / (count - 1);
-    const angle = -0.6 + t * Math.PI * 2.45;
-    const radius = 0.88 + Math.sin(t * Math.PI) * 0.65;
-    const y = -1.95 + t * 3.0;
-    const spread = 0.04 + (1.0 - Math.abs(t - 0.5) * 1.4) * 0.14;
+    const strand = i % 2; // 0 = primary champagne-rose helix, 1 = counter-phased companion helix
+    const halfCount = Math.floor(count / 2);
+    const localIdx = Math.floor(i / 2);
+    const t = localIdx / Math.max(halfCount - 1, 1);
 
-    positions[i * 3] = Math.cos(angle) * radius + (rand() - 0.5) * spread;
-    positions[i * 3 + 1] = y + (rand() - 0.5) * spread;
-    positions[i * 3 + 2] = Math.sin(angle) * radius + (rand() - 0.5) * spread;
+    const baseAngle = strand === 0 ? -0.55 + t * Math.PI * 2.65 : -0.55 + Math.PI + t * Math.PI * 2.55;
+    const radius =
+      strand === 0
+        ? 0.86 + Math.sin(t * Math.PI) * 0.68
+        : 0.74 + Math.sin(t * Math.PI * 0.92 + 0.25) * 0.56;
+    const y = -2.12 + t * 3.25;
+
+    // Multi-width ribbon cross-section: tight sparkling core thread + wide soft bokeh wisp aura
+    const roll = rand();
+    let spread;
+    let isCore;
+    if (roll < 0.45) {
+      spread = 0.042;
+      isCore = 1.0;
+    } else if (roll < 0.85) {
+      spread = 0.14 + (1.0 - Math.abs(t - 0.5) * 1.2) * 0.08;
+      isCore = 0.55;
+    } else {
+      spread = 0.28;
+      isCore = 0.18;
+    }
+
+    const rOff = (rand() - 0.5) * spread;
+    const yOff = (rand() - 0.5) * spread * 0.85;
+    const zOff = (rand() - 0.5) * spread;
+
+    positions[i * 3] = Math.cos(baseAngle) * (radius + rOff) + zOff * 0.5;
+    positions[i * 3 + 1] = y + yOff;
+    positions[i * 3 + 2] = Math.sin(baseAngle) * (radius + rOff) - zOff * 0.5;
 
     seeds[i] = rand();
-    sizes[i] = 1.2 + Math.pow(rand(), 1.6) * 2.7;
-    tones[i] = rand();
+    sizes[i] = isCore > 0.8 ? 1.55 + Math.pow(rand(), 1.4) * 2.9 : 1.15 + Math.pow(rand(), 1.6) * 2.3;
+    tones[i] = strand === 0 ? rand() * 0.65 : 0.35 + rand() * 0.65;
     phases[i] = t;
+    cores[i] = isCore;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -1014,41 +1399,59 @@ function buildSpiralStardustGeometry(count = 560) {
   geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   geo.setAttribute('aTone', new THREE.BufferAttribute(tones, 1));
   geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  geo.setAttribute('aCore', new THREE.BufferAttribute(cores, 1));
   return geo;
 }
 
 /**
- * Builds ~190 crisp 4-pointed diamond cosmic star sprites scattered in depth.
+ * Builds 540+ fine pinprick stars across deep space (with subtle Milky Way concentration).
  */
-function buildDiamondStarfieldGeometry(count = 190) {
+function buildPinprickStarfieldGeometry(count = 540) {
   const positions = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
   const sizes = new Float32Array(count);
   const colors = new Float32Array(count * 3);
 
   const palette = [
-    [1.0, 0.97, 0.99], // crisp star white
-    [1.0, 0.84, 0.62], // warm champagne
-    [0.74, 0.88, 1.0], // pale starlight blue
-    [1.0, 0.64, 0.82], // soft rose
+    [1.00, 0.97, 0.95], // warm star white
+    [0.78, 0.89, 1.00], // soft starlight blue
+    [1.00, 0.85, 0.68], // pale champagne
+    [1.00, 0.74, 0.86], // soft rose starlight
   ];
 
-  let rng = 445566;
+  let rng = 3141592;
   const rand = () => {
     rng = (rng * 1664525 + 1013904223) >>> 0;
     return rng / 4294967296;
   };
 
   for (let i = 0; i < count; i += 1) {
-    const r = 4.5 + rand() * 10.5;
-    const th = rand() * Math.PI * 2;
-    const phi = Math.acos(2 * rand() - 1);
-    positions[i * 3] = r * Math.sin(phi) * Math.cos(th);
-    positions[i * 3 + 1] = r * Math.cos(phi) * 0.78;
-    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(th) - 2.4;
+    let x;
+    let y;
+    let z;
 
+    if (i < Math.floor(count * 0.38)) {
+      // Subtle diagonal Milky Way star cluster band across far sky
+      const along = (rand() - 0.5) * 18.0;
+      const across = (rand() - 0.5) * 3.8 + (rand() - 0.5) * 2.2;
+      x = along * 0.82 + across * 0.55;
+      y = along * 0.52 - across * 0.82 + 0.4;
+      z = -7.5 - rand() * 7.0;
+    } else {
+      const r = 6.5 + rand() * 12.0;
+      const th = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      x = r * Math.sin(phi) * Math.cos(th);
+      y = r * Math.cos(phi) * 0.82;
+      z = r * Math.sin(phi) * Math.sin(th) - 3.2;
+    }
+
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
     seeds[i] = rand();
-    sizes[i] = rand() < 0.25 ? 6.0 + rand() * 6.8 : 1.9 + rand() * 2.8;
+    sizes[i] = 1.05 + Math.pow(rand(), 1.8) * 2.15;
+
     const c = palette[Math.floor(rand() * palette.length)];
     colors[i * 3] = c[0];
     colors[i * 3 + 1] = c[1];
@@ -1060,6 +1463,106 @@ function buildDiamondStarfieldGeometry(count = 190) {
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
   geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
+ * Builds 165 crisp 4-pointed diamond cosmic star sprites scattered in depth.
+ */
+function buildDiamondStarfieldGeometry(count = 165) {
+  const positions = new Float32Array(count * 3);
+  const seeds = new Float32Array(count);
+  const sizes = new Float32Array(count);
+  const colors = new Float32Array(count * 3);
+
+  const palette = [
+    [1.00, 0.97, 0.99], // crisp warm-white
+    [1.00, 0.84, 0.62], // warm champagne
+    [0.74, 0.88, 1.00], // pale starlight blue
+    [1.00, 0.66, 0.82], // rose-gold tint
+  ];
+
+  let rng = 445566;
+  const rand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
+  for (let i = 0; i < count; i += 1) {
+    const r = 4.8 + rand() * 11.0;
+    const th = rand() * Math.PI * 2;
+    const phi = Math.acos(2 * rand() - 1);
+    positions[i * 3] = r * Math.sin(phi) * Math.cos(th);
+    positions[i * 3 + 1] = r * Math.cos(phi) * 0.78;
+    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(th) - 2.6;
+
+    seeds[i] = rand();
+    sizes[i] = rand() < 0.28 ? 5.6 + rand() * 6.4 : 2.2 + rand() * 3.0;
+    const c = palette[Math.floor(rand() * palette.length)];
+    colors[i * 3] = c[0];
+    colors[i * 3 + 1] = c[1];
+    colors[i * 3 + 2] = c[2];
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
+ * Builds 480+ slow-drifting 3D depth-of-field bokeh firefly orbs in champagne-gold & pale blush.
+ */
+function buildAmbientBokehGeometry(count = 480) {
+  const positions = new Float32Array(count * 3);
+  const seeds = new Float32Array(count);
+  const sizes = new Float32Array(count);
+  const tones = new Float32Array(count);
+
+  let rng = 8822446;
+  const rand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
+  for (let i = 0; i < count; i += 1) {
+    const th = rand() * Math.PI * 2;
+    const isForeground = i < Math.floor(count * 0.24);
+    const rad = isForeground ? 1.85 + rand() * 3.2 : 2.4 + rand() * 8.5;
+    const y = (rand() - 0.5) * (isForeground ? 4.8 : 9.2);
+    const zShift = isForeground ? 0.6 : -2.6;
+
+    positions[i * 3] = Math.cos(th) * rad;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = Math.sin(th) * rad + zShift;
+
+    seeds[i] = rand();
+    sizes[i] = isForeground ? 6.5 + Math.pow(rand(), 1.3) * 11.5 : 3.4 + Math.pow(rand(), 1.4) * 7.8;
+    tones[i] = rand();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute('aTone', new THREE.BufferAttribute(tones, 1));
+  return geo;
+}
+
+/**
+ * Builds a 48-point tapered shooting star trail geometry.
+ */
+function buildShootingStarGeometry(segments = 48) {
+  const positions = new Float32Array(segments * 3);
+  const fracs = new Float32Array(segments);
+  for (let i = 0; i < segments; i += 1) {
+    fracs[i] = i / (segments - 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aFrac', new THREE.BufferAttribute(fracs, 1));
   return geo;
 }
 
@@ -1107,9 +1610,9 @@ export default function RoseCanvas({
     const calcPortraitScale = (a) => (a < 0.85 ? 1.24 : 1.0);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#040208');
+    scene.background = new THREE.Color('#060718');
 
-    const camera = new THREE.PerspectiveCamera(40, aspect, 0.06, 80);
+    const camera = new THREE.PerspectiveCamera(40, aspect, 0.06, 85);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -1126,35 +1629,52 @@ export default function RoseCanvas({
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
-    // Tasteful calibrated bloom: crisp luminous calligraphy & stardust on dark velvet, zero white blowout
+    // Tasteful calibrated bloom: luminous foliage, bokeh & calligraphy without blown-out neon
     const composer = new EffectComposer(renderer);
     composer.setPixelRatio(dpr);
     composer.setSize(width, height);
 
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.40, 0.48, 0.44);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.42, 0.50, 0.42);
     const outputPass = new OutputPass();
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
 
     // -----------------------------------------------------------------------
-    // 1. Deep Cosmic Midnight-Black Backdrop + 190 4-Pointed Diamond Stars
+    // 1. Makoto Shinkai Twilight-Cosmic Sky + Milky Way Veil + Multi-Depth Stars + Bokeh + Shooting Star
     // -----------------------------------------------------------------------
-    const bgQuad = new THREE.Mesh(
-      new THREE.PlaneGeometry(2, 2),
-      new THREE.ShaderMaterial({
-        vertexShader: COSMIC_BG_VERTEX,
-        fragmentShader: COSMIC_BG_FRAGMENT,
-        depthWrite: false,
-        depthTest: false,
-      })
-    );
+    const bgMat = new THREE.ShaderMaterial({
+      vertexShader: COSMIC_BG_VERTEX,
+      fragmentShader: COSMIC_BG_FRAGMENT,
+      depthWrite: false,
+      depthTest: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uAspect: { value: aspect },
+      },
+    });
+    const bgQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat);
     bgQuad.frustumCulled = false;
     bgQuad.renderOrder = -10;
     scene.add(bgQuad);
 
-    const starGeo = buildDiamondStarfieldGeometry(190);
+    const pinprickGeo = buildPinprickStarfieldGeometry(540);
+    const pinprickMat = new THREE.ShaderMaterial({
+      vertexShader: PINPRICK_STAR_VERTEX,
+      fragmentShader: PINPRICK_STAR_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: dpr },
+      },
+    });
+    const pinprickStars = new THREE.Points(pinprickGeo, pinprickMat);
+    scene.add(pinprickStars);
+
+    const starGeo = buildDiamondStarfieldGeometry(165);
     const starMat = new THREE.ShaderMaterial({
       vertexShader: DIAMOND_STAR_VERTEX,
       fragmentShader: DIAMOND_STAR_FRAGMENT,
@@ -1169,15 +1689,52 @@ export default function RoseCanvas({
     const starField = new THREE.Points(starGeo, starMat);
     scene.add(starField);
 
+    const bokehGeo = buildAmbientBokehGeometry(480);
+    const bokehMat = new THREE.ShaderMaterial({
+      vertexShader: AMBIENT_BOKEH_VERTEX,
+      fragmentShader: AMBIENT_BOKEH_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: dpr },
+        uOpacity: { value: 1.0 },
+      },
+    });
+    const ambientBokeh = new THREE.Points(bokehGeo, bokehMat);
+    scene.add(ambientBokeh);
+
+    const shootingGeo = buildShootingStarGeometry(48);
+    const shootingMat = new THREE.ShaderMaterial({
+      vertexShader: SHOOTING_STAR_VERTEX,
+      fragmentShader: SHOOTING_STAR_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uHeadPos: { value: new THREE.Vector3(0, 4, -6) },
+        uTailDir: { value: new THREE.Vector3(0.82, 0.57, 0).normalize() },
+        uTailLen: { value: 1.65 },
+        uVis: { value: 0 },
+        uPixelRatio: { value: dpr },
+      },
+    });
+    const shootingStar = new THREE.Points(shootingGeo, shootingMat);
+    shootingStar.frustumCulled = false;
+    scene.add(shootingStar);
+
     // -----------------------------------------------------------------------
-    // 2. Master Interactive Rose Assembly (Emerald Foliage + 54 Petals + Rose Stardust)
+    // 2. Master Interactive Rose Assembly (18,400+ Emerald Foliage + 2,650 Aura + 2,400 Double-Helix)
     // -----------------------------------------------------------------------
     const roseRoot = new THREE.Group();
     roseRoot.position.set(0, 0.56, 0);
     scene.add(roseRoot);
 
-    // 11,800+ luminous mint-emerald particle stem, solid calyx cup, 5 sepals & 3 veined leaves
-    const emeraldGeo = buildEmeraldStemAndLeavesGeometry();
+    const stemCurve = createRoseStemCurve();
+
+    // 18,400+ heavy luminous emerald foliage particles
+    const emeraldGeo = buildEmeraldStemAndLeavesGeometry(stemCurve);
     const emeraldMat = new THREE.ShaderMaterial({
       vertexShader: EMERALD_PARTICLE_VERTEX,
       fragmentShader: EMERALD_PARTICLE_FRAGMENT,
@@ -1193,8 +1750,26 @@ export default function RoseCanvas({
     const emeraldPoints = new THREE.Points(emeraldGeo, emeraldMat);
     roseRoot.add(emeraldPoints);
 
-    // Spiraling rose-gold stardust trail curling gently around stem & rose
-    const spiralGeo = buildSpiralStardustGeometry(560);
+    // 2,650+ floating emerald-mint & champagne-gold leaf-aura fairy dust
+    const leafAuraGeo = buildLeafAuraGeometry(stemCurve, 2650);
+    const leafAuraMat = new THREE.ShaderMaterial({
+      vertexShader: LEAF_AURA_VERTEX,
+      fragmentShader: LEAF_AURA_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uCoalesce: { value: 0 },
+        uOpacity: { value: 1.0 },
+        uPixelRatio: { value: dpr },
+      },
+    });
+    const leafAuraPoints = new THREE.Points(leafAuraGeo, leafAuraMat);
+    roseRoot.add(leafAuraPoints);
+
+    // 2,400+ multi-width double-helix stardust ribbon
+    const spiralGeo = buildDoubleHelixStardustGeometry(2400);
     const spiralMat = new THREE.ShaderMaterial({
       vertexShader: SPIRAL_DUST_VERTEX,
       fragmentShader: SPIRAL_DUST_FRAGMENT,
@@ -1204,19 +1779,19 @@ export default function RoseCanvas({
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: dpr },
-        uOpacity: { value: 0.72 },
+        uOpacity: { value: 0.85 },
       },
     });
     const spiralTrail = new THREE.Points(spiralGeo, spiralMat);
     roseRoot.add(spiralTrail);
 
     // -----------------------------------------------------------------------
-    // 3. 54 Upright-to-Chalice Typography Petals across 7 Tiers + Dark Core Blocker
+    // 3. 54 Upright-to-Chalice Typography Petals + Smooth Rounded Velvet Vortex Core
     // -----------------------------------------------------------------------
     const petalGroup = new THREE.Group();
     roseRoot.add(petalGroup);
 
-    // Absolute dark velvet center core blocker (ZERO hollow hole from top-down!)
+    // Smooth low rounded dark-velvet dome (#12030C) — ZERO cone/pyramid peak, 100% center gap blocker!
     const coreBlockerMat = new THREE.ShaderMaterial({
       vertexShader: CORE_BLOCKER_VERTEX,
       fragmentShader: CORE_BLOCKER_FRAGMENT,
@@ -1228,21 +1803,21 @@ export default function RoseCanvas({
       },
     });
 
-    const coreConeGeo = new THREE.CylinderGeometry(0.015, 0.16, 0.42, 24);
-    coreConeGeo.translate(0, 0.21, 0);
-    const coreConeMesh = new THREE.Mesh(coreConeGeo, coreBlockerMat);
-    coreConeMesh.position.set(0, 0.02, 0);
-    petalGroup.add(coreConeMesh);
+    const coreDomeGeo = new THREE.SphereGeometry(0.165, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    coreDomeGeo.scale(1.0, 0.58, 1.0);
+    const coreDomeMesh = new THREE.Mesh(coreDomeGeo, coreBlockerMat);
+    coreDomeMesh.position.set(0, 0.03, 0);
+    petalGroup.add(coreDomeMesh);
 
-    const coreFloorGeo = new THREE.CylinderGeometry(0.19, 0.13, 0.08, 24);
+    const coreFloorGeo = new THREE.CylinderGeometry(0.19, 0.13, 0.06, 24);
     const coreFloorMesh = new THREE.Mesh(coreFloorGeo, coreBlockerMat);
-    coreFloorMesh.position.set(0, 0.02, 0);
+    coreFloorMesh.position.set(0, 0.01, 0);
     petalGroup.add(coreFloorMesh);
 
     const tierSpecs = [
-      { tierFrac: 0.0, widthScale: 0.20, heightScale: 0.72, cupSpan: 1.38 }, // Tier 0: tightest inner heart spiral
-      { tierFrac: 0.14, widthScale: 0.26, heightScale: 0.78, cupSpan: 1.24 }, // Tier 1: closed inner spiral core
-      { tierFrac: 0.30, widthScale: 0.34, heightScale: 0.85, cupSpan: 1.06 }, // Tier 2: inner-mid cup
+      { tierFrac: 0.0, widthScale: 0.22, heightScale: 0.54, cupSpan: 1.46 }, // Tier 0: smooth recessed velvet vortex
+      { tierFrac: 0.14, widthScale: 0.27, heightScale: 0.64, cupSpan: 1.28 }, // Tier 1: soft inner spiral cup
+      { tierFrac: 0.30, widthScale: 0.34, heightScale: 0.84, cupSpan: 1.06 }, // Tier 2: inner-mid cup
       { tierFrac: 0.48, widthScale: 0.42, heightScale: 0.92, cupSpan: 0.90 }, // Tier 3: mid hero chalice
       { tierFrac: 0.66, widthScale: 0.50, heightScale: 0.99, cupSpan: 0.78 }, // Tier 4: mid-outer hero chalice
       { tierFrac: 0.84, widthScale: 0.57, heightScale: 1.05, cupSpan: 0.66 }, // Tier 5: sweeping outer chalice
@@ -1271,34 +1846,31 @@ export default function RoseCanvas({
       let openTilt;
 
       if (isInnerCore) {
-        // 12 tightly rolled vertical spiral core petals directly over (x=0, z=0) — ZERO empty gap even straight top-down!
+        // Gently rounded, recessed spiral core — ZERO pointed pyramid peak, ZERO center hole!
         if (i < 6) {
           const fi6 = i / 5;
           tierIdx = 0;
-          baseRadius = -0.026 + fi6 * 0.034;
-          baseY = 0.13 - fi6 * 0.02;
-          closedTilt = -0.06 + fi6 * 0.06;
-          openTilt = -0.04 + fi6 * 0.08;
+          baseRadius = -0.012 + fi6 * 0.032;
+          baseY = 0.035 - fi6 * 0.015;
+          closedTilt = 0.01 + fi6 * 0.04;
+          openTilt = 0.07 + fi6 * 0.11;
         } else {
           const fi = (i - 6) / 5;
           tierIdx = 1;
-          baseRadius = 0.012 + fi * 0.040;
-          baseY = 0.11 - fi * 0.02;
-          closedTilt = 0.0 + fi * 0.04;
-          openTilt = 0.05 + fi * 0.14;
+          baseRadius = 0.018 + fi * 0.036;
+          baseY = 0.055 - fi * 0.02;
+          closedTilt = 0.03 + fi * 0.04;
+          openTilt = 0.14 + fi * 0.12;
         }
       } else {
-        // 42 tall mid-to-outer chalice petals emerging cleanly from the green calyx cup
         const fOuter = (i - INNER_CORE_COUNT) / (PETAL_COUNT - INNER_CORE_COUNT - 1);
         tierIdx = Math.min(6, 2 + Math.floor(fOuter * 5));
-        baseRadius = 0.052 + Math.pow(fOuter, 1.12) * 0.135;
-        baseY = 0.09 - Math.pow(fOuter, 0.95) * 0.14;
+        baseRadius = 0.054 + Math.pow(fOuter, 1.12) * 0.135;
+        baseY = 0.085 - Math.pow(fOuter, 0.95) * 0.135;
         closedTilt = 0.04 + fOuter * 0.17;
-        openTilt = 0.22 + Math.pow(fOuter, 0.88) * 0.66; // max ~0.88 rad (~50 deg), rich deep chalice
+        openTilt = 0.23 + Math.pow(fOuter, 0.88) * 0.65;
       }
 
-      // Assign Hero Variants (0, 1, 2) preferentially to front-facing inner-mid hero petals
-      // so macro zoom guarantees instant readability of I love you, Urdu, Japanese, Je t'aime, Arabic, Te amo!
       let variant;
       if (i >= 10 && i <= 48 && Math.cos(azimuth) > 0.15) {
         variant = heroAssignCursor % 3;
@@ -1319,6 +1891,7 @@ export default function RoseCanvas({
           uTime: { value: 0 },
           uBloom: { value: 0 },
           uMeshReveal: { value: 0 },
+          uZoomClarity: { value: 0 },
           uTier: { value: f },
           uPetalSeed: { value: (i * 0.37) % 1.0 },
           uCoreGlow: { value: 0 },
@@ -1388,7 +1961,7 @@ export default function RoseCanvas({
     const roseParticlePoints = new THREE.Points(roseParticleGeo, roseParticleMat);
     roseRoot.add(roseParticlePoints);
 
-    // Preload Google Fonts explicitly (including Urdu & Japanese sample glyphs) before drawing 8x 2048x2048 textures
+    // Preload Google Fonts explicitly before painting all 8x 2048x2048 petal CanvasTextures
     (async () => {
       try {
         if (document.fonts && typeof document.fonts.load === 'function') {
@@ -1419,14 +1992,14 @@ export default function RoseCanvas({
     })();
 
     // -----------------------------------------------------------------------
-    // 4. 360° Inertial Orbit Drag + Spherical Polar Floor Clamp + Wheel/Pinch Zoom
+    // 4. 360° Inertial Orbit Drag + Canopy-Safe Polar Floor Clamp + Wheel/Pinch Zoom
     // -----------------------------------------------------------------------
     const orbit = {
       isDragging: false,
       lastX: 0,
       lastY: 0,
       rotY: 0.0,
-      polarOffset: 0.0, // modifies camera polar angle (strictly clamped <= Math.PI * 0.56!)
+      polarOffset: 0.0,
       velY: 0,
       velPolar: 0,
       userZoomOffset: 0,
@@ -1483,8 +2056,6 @@ export default function RoseCanvas({
       }
 
       orbit.velY = dx * 0.0065;
-      // Dragging downward increases polar angle slightly toward horizon (hard-clamped <= Math.PI * 0.56);
-      // dragging upward orbits higher over the top of the rose spiral.
       orbit.velPolar = dy * 0.0046;
       orbit.rotY += orbit.velY;
       orbit.polarOffset = THREE.MathUtils.clamp(orbit.polarOffset + orbit.velPolar, -1.15, 0.72);
@@ -1533,15 +2104,20 @@ export default function RoseCanvas({
       composer.setPixelRatio(nextDpr);
       composer.setSize(w, h);
       bloomPass.resolution.set(w, h);
+      bgMat.uniforms.uAspect.value = nextAspect;
+      pinprickMat.uniforms.uPixelRatio.value = nextDpr;
       starMat.uniforms.uPixelRatio.value = nextDpr;
+      bokehMat.uniforms.uPixelRatio.value = nextDpr;
+      shootingMat.uniforms.uPixelRatio.value = nextDpr;
       emeraldMat.uniforms.uPixelRatio.value = nextDpr;
+      leafAuraMat.uniforms.uPixelRatio.value = nextDpr;
       roseParticleMat.uniforms.uPixelRatio.value = nextDpr;
       spiralMat.uniforms.uPixelRatio.value = nextDpr;
     };
     window.addEventListener('resize', handleResize);
 
     // -----------------------------------------------------------------------
-    // 5. Animation Loop: Dual Coalesce (0-2.4s) -> Mesh Crossfade -> Bloom -> Macro Dolly
+    // 5. Animation Loop: Dual Coalesce -> Velvet Bloom -> Distance-Adaptive Macro Dolly
     // -----------------------------------------------------------------------
     const mountNow = performance.now();
     let prevNow = mountNow;
@@ -1568,6 +2144,13 @@ export default function RoseCanvas({
     const lookCurrent = new THREE.Vector3();
     const camOffset = new THREE.Vector3();
 
+    const shootStartA = new THREE.Vector3(4.2, 3.1, -6.2);
+    const shootEndA = new THREE.Vector3(1.1, 1.35, -6.2);
+    const shootStartB = new THREE.Vector3(-4.0, 2.95, -6.4);
+    const shootEndB = new THREE.Vector3(-1.0, 1.25, -6.4);
+    const shootHead = new THREE.Vector3();
+    const shootDir = new THREE.Vector3();
+
     const animate = (now) => {
       rafId = window.requestAnimationFrame(animate);
       const dt = Math.min((now - prevNow) / 1000, 0.05);
@@ -1586,13 +2169,14 @@ export default function RoseCanvas({
         if (bloomCompleteRef.current) bloomCompleteRef.current();
       }
 
-      // Phase A (0.0s -> 2.4s): Simultaneous dual stardust coalescence (emerald foliage + rose petals)
+      // Phase A (0.0s -> 2.4s): Simultaneous dual stardust coalescence (18,400 emerald + 9,612 rose)
       const coalesceP = THREE.MathUtils.clamp(simTime / COALESCE_END_SEC, 0, 1);
       emeraldMat.uniforms.uTime.value = simTime;
       emeraldMat.uniforms.uCoalesce.value = coalesceP;
+      leafAuraMat.uniforms.uTime.value = simTime;
+      leafAuraMat.uniforms.uCoalesce.value = coalesceP;
 
-      // Crossfade dark velvet typography petal meshes smoothly under settling stardust (1.85s -> 2.85s),
-      // then switch to hardware Z-buffered opaque rendering once revealed for zero back-petal text bleed!
+      // Crossfade velvet typography petals smoothly under settling stardust, then lock opaque Z-buffer
       const meshReveal = THREE.MathUtils.smoothstep(simTime, 1.85, 2.85);
       const interiorFade = 1.0 - THREE.MathUtils.smoothstep(simTime, 1.95, 2.95);
       const shouldBeTransparent = meshReveal < 0.999;
@@ -1602,6 +2186,89 @@ export default function RoseCanvas({
         coreBlockerMat.transparent = shouldBeTransparent;
         coreBlockerMat.needsUpdate = true;
       }
+
+      // Smooth 3.2s curved macro zoom-in toggle toward hero 143-language petals
+      const targetZoom = zoomedRef.current ? 1.0 : 0.0;
+      if (lockedTime !== null && zoomedRef.current) {
+        zoomMix = 1.0;
+      } else {
+        const zoomStep = dt / ZOOM_TRANSITION_SEC;
+        if (zoomMix < targetZoom) zoomMix = Math.min(targetZoom, zoomMix + zoomStep);
+        else if (zoomMix > targetZoom) zoomMix = Math.max(targetZoom, zoomMix - zoomStep);
+      }
+      const zoomEase =
+        zoomMix < 0.5 ? 4 * zoomMix * zoomMix * zoomMix : 1 - Math.pow(-2 * zoomMix + 2, 3) / 2;
+
+      // Camera arc: side-profile tall bud (t <= 2.4s) -> lush 3/4 chalice bloom (t = 7.5s)
+      const arcRaw = THREE.MathUtils.clamp((simTime - 2.6) / 4.9, 0, 1);
+      const arcEase = arcRaw * arcRaw * (3 - 2 * arcRaw);
+
+      camSidePos.set(0, 0.12, 6.15 * portraitScale);
+      camTopPos.set(0, 2.36 * portraitScale, 3.32 * portraitScale);
+      camArcCtrl.set(0.10, 2.18 * portraitScale, 1.95);
+
+      camBase.lerpVectors(camSidePos, camTopPos, arcEase);
+      lookBase.lerpVectors(lookSide, lookTop, arcEase);
+
+      const omt = 1.0 - zoomEase;
+      camCurrent.set(
+        omt * omt * camBase.x + 2 * omt * zoomEase * camArcCtrl.x + zoomEase * zoomEase * camZoomPos.x,
+        omt * omt * camBase.y + 2 * omt * zoomEase * camArcCtrl.y + zoomEase * zoomEase * camZoomPos.y,
+        omt * omt * camBase.z + 2 * omt * zoomEase * camArcCtrl.z + zoomEase * zoomEase * camZoomPos.z
+      );
+      lookCurrent.lerpVectors(lookBase, lookZoom, zoomEase);
+
+      if (targetZoom > 0.5 && !orbit.isDragging && zoomMix < 0.99) {
+        const relax = Math.pow(0.88, dt * 60);
+        orbit.polarOffset *= relax;
+        orbit.userZoomOffset *= relax;
+      }
+
+      // Canopy-safe spherical orbit floor clamp & radius clamp (NEVER dips below petals!)
+      camOffset.copy(camCurrent).sub(lookCurrent);
+      const baseRadius = Math.max(camOffset.length(), 0.2);
+      const basePolar = Math.acos(THREE.MathUtils.clamp(camOffset.y / baseRadius, -1, 1));
+      const baseAz = Math.atan2(camOffset.x, camOffset.z);
+
+      const zoomedRadius = THREE.MathUtils.clamp(
+        baseRadius + orbit.userZoomOffset * (1.0 - zoomEase * 0.55),
+        1.15,
+        8.2
+      );
+      const closeness = THREE.MathUtils.smoothstep(2.8 - zoomedRadius, 0.0, 1.5);
+      const farMaxPolar = THREE.MathUtils.lerp(Math.PI * 0.51, Math.PI * 0.40, arcEase);
+      const closeMaxPolar = 0.62;
+      const maxPolar = THREE.MathUtils.lerp(
+        farMaxPolar,
+        closeMaxPolar,
+        Math.max(zoomEase, closeness)
+      );
+
+      let finalPolar;
+      if (lockedPolar !== null) {
+        finalPolar = THREE.MathUtils.clamp(lockedPolar, 0.06, Math.PI * 0.56);
+      } else {
+        const desiredPolar = basePolar + orbit.polarOffset;
+        finalPolar = THREE.MathUtils.clamp(desiredPolar, 0.10, maxPolar);
+        orbit.polarOffset = finalPolar - basePolar;
+      }
+
+      camCurrent.set(
+        lookCurrent.x + zoomedRadius * Math.sin(finalPolar) * Math.sin(baseAz),
+        lookCurrent.y + zoomedRadius * Math.cos(finalPolar),
+        lookCurrent.z + zoomedRadius * Math.sin(finalPolar) * Math.cos(baseAz)
+      );
+
+      if (lockedPolar === null) {
+        const minSafeY = THREE.MathUtils.lerp(0.05, 1.42, arcEase * Math.max(zoomEase, closeness));
+        if (camCurrent.y < minSafeY) {
+          camCurrent.y = minSafeY;
+        }
+      }
+
+      // Distance-adaptive text clarity: soft velvet shimmer afar -> razor-sharp calligraphy up close!
+      const distClarity = THREE.MathUtils.smoothstep(3.6 - zoomedRadius, 0.0, 1.9);
+      const zoomClarity = Math.max(zoomEase, distClarity);
 
       // Phase B (2.4s -> 7.5s): Layer-by-layer rose bloom
       const bloomGlobal = THREE.MathUtils.clamp(
@@ -1623,6 +2290,7 @@ export default function RoseCanvas({
         item.pivot.rotation.x = THREE.MathUtils.lerp(item.closedTilt, item.openTilt, eased) + breath;
         item.mat.uniforms.uBloom.value = eased;
         item.mat.uniforms.uMeshReveal.value = meshReveal;
+        item.mat.uniforms.uZoomClarity.value = zoomClarity;
         item.mat.uniforms.uTime.value = simTime;
         if (item.mat.transparent !== shouldBeTransparent) {
           item.mat.transparent = shouldBeTransparent;
@@ -1630,100 +2298,50 @@ export default function RoseCanvas({
         }
       }
 
-      // Smooth 3.2s curved macro zoom-in toggle toward hero 143-language petals
-      const targetZoom = zoomedRef.current ? 1.0 : 0.0;
-      if (lockedTime !== null && zoomedRef.current) {
-        zoomMix = 1.0;
-      } else {
-        const zoomStep = dt / ZOOM_TRANSITION_SEC;
-        if (zoomMix < targetZoom) zoomMix = Math.min(targetZoom, zoomMix + zoomStep);
-        else if (zoomMix > targetZoom) zoomMix = Math.max(targetZoom, zoomMix - zoomStep);
-      }
-      const zoomEase =
-        zoomMix < 0.5 ? 4 * zoomMix * zoomMix * zoomMix : 1 - Math.pow(-2 * zoomMix + 2, 3) / 2;
+      // Update particle & cosmic atmosphere uniforms
+      bgMat.uniforms.uTime.value = simTime;
+      pinprickMat.uniforms.uTime.value = simTime;
+      starMat.uniforms.uTime.value = simTime;
+      bokehMat.uniforms.uTime.value = simTime;
+      bokehMat.uniforms.uOpacity.value = THREE.MathUtils.lerp(1.0, 0.12, zoomEase);
 
-      // Update rose-petal stardust uniforms (rim highlight dims gracefully on macro zoom)
       roseParticleMat.uniforms.uTime.value = simTime;
       roseParticleMat.uniforms.uCoalesce.value = coalesceP;
       roseParticleMat.uniforms.uBloomGlobal.value = bloomGlobal;
       roseParticleMat.uniforms.uInteriorFade.value = interiorFade;
       roseParticleMat.uniforms.uRimScale.value = THREE.MathUtils.lerp(0.24, 0.04, zoomEase);
 
-      starMat.uniforms.uTime.value = simTime;
+      leafAuraMat.uniforms.uOpacity.value = THREE.MathUtils.lerp(1.0, 0.14, zoomEase);
       spiralMat.uniforms.uTime.value = simTime;
+      spiralMat.uniforms.uOpacity.value = 0.85 * (1.0 - zoomEase * 0.78);
 
-      // Camera arc: side-profile tall bud (t <= 2.4s) -> lush 3/4 chalice bloom (t = 7.5s)
-      const arcRaw = THREE.MathUtils.clamp((simTime - 2.6) / 4.9, 0, 1);
-      const arcEase = arcRaw * arcRaw * (3 - 2 * arcRaw);
+      // Gentle ambient 3D parallax rotation on starfield/bokeh with orbit
+      const skyParallax = orbit.rotY * 0.16;
+      pinprickStars.rotation.y = skyParallax;
+      starField.rotation.y = skyParallax * 1.15;
+      ambientBokeh.rotation.y = orbit.rotY * 0.28;
 
-      camSidePos.set(0, 0.12, 6.15 * portraitScale);
-      camTopPos.set(0, 2.36 * portraitScale, 3.32 * portraitScale);
-      camArcCtrl.set(0.10, 2.18 * portraitScale, 1.95);
-
-      camBase.lerpVectors(camSidePos, camTopPos, arcEase);
-      lookBase.lerpVectors(lookSide, lookTop, arcEase);
-
-      // Silky quadratic Bezier curved macro dolly into the front hero petals (never clips outer tips!)
-      const omt = 1.0 - zoomEase;
-      camCurrent.set(
-        omt * omt * camBase.x + 2 * omt * zoomEase * camArcCtrl.x + zoomEase * zoomEase * camZoomPos.x,
-        omt * omt * camBase.y + 2 * omt * zoomEase * camArcCtrl.y + zoomEase * zoomEase * camZoomPos.y,
-        omt * omt * camBase.z + 2 * omt * zoomEase * camArcCtrl.z + zoomEase * zoomEase * camZoomPos.z
-      );
-      lookCurrent.lerpVectors(lookBase, lookZoom, zoomEase);
-
-      // When transitioning into Zoom Into Petals, gently relax user offsets so hero framing is centered
-      if (targetZoom > 0.5 && !orbit.isDragging && zoomMix < 0.99) {
-        const relax = Math.pow(0.88, dt * 60);
-        orbit.polarOffset *= relax;
-        orbit.userZoomOffset *= relax;
-      }
-
-      // Apply strict canopy-safe spherical orbit polar floor clamp & radius clamp (NEVER dips below petals!)
-      camOffset.copy(camCurrent).sub(lookCurrent);
-      const baseRadius = Math.max(camOffset.length(), 0.2);
-      const basePolar = Math.acos(THREE.MathUtils.clamp(camOffset.y / baseRadius, -1, 1));
-      const baseAz = Math.atan2(camOffset.x, camOffset.z);
-
-      const zoomedRadius = THREE.MathUtils.clamp(
-        baseRadius + orbit.userZoomOffset * (1.0 - zoomEase * 0.55),
-        1.15,
-        8.2
-      );
-      const closeness = THREE.MathUtils.smoothstep(2.8 - zoomedRadius, 0.0, 1.5);
-      const farMaxPolar = THREE.MathUtils.lerp(Math.PI * 0.51, Math.PI * 0.40, arcEase);
-      const closeMaxPolar = 0.62; // ~35.5 deg from vertical -> stays strictly above petal canopy rim!
-      const maxPolar = THREE.MathUtils.lerp(
-        farMaxPolar,
-        closeMaxPolar,
-        Math.max(zoomEase, closeness)
-      );
-
-      let finalPolar;
-      if (lockedPolar !== null) {
-        finalPolar = THREE.MathUtils.clamp(lockedPolar, 0.06, Math.PI * 0.56);
+      // Occasional distant ivory-gold shooting star every ~7 seconds across upper sky
+      const shootClock = simTime + 4.95; // glides cleanly across upper-right sky at t ~ 2.6s, 9.6s, 16.6s
+      const shootCycleIdx = Math.floor(shootClock / SHOOTING_STAR_PERIOD);
+      const shootLocalT = shootClock % SHOOTING_STAR_PERIOD;
+      const shootDur = 1.15;
+      if (shootLocalT < shootDur && zoomEase < 0.55) {
+        const p = shootLocalT / shootDur;
+        const easeP = 1.0 - Math.pow(1.0 - p, 2.2);
+        const useRight = shootCycleIdx % 2 === 0;
+        const s0 = useRight ? shootStartA : shootStartB;
+        const s1 = useRight ? shootEndA : shootEndB;
+        shootHead.lerpVectors(s0, s1, easeP);
+        shootDir.subVectors(s0, s1).normalize();
+        const visEnv =
+          Math.sin(p * Math.PI) * (1.0 - zoomEase * 1.8) * (1.0 - Math.max(0, diveElapsed));
+        shootingMat.uniforms.uHeadPos.value.copy(shootHead);
+        shootingMat.uniforms.uTailDir.value.copy(shootDir);
+        shootingMat.uniforms.uVis.value = Math.max(0, visEnv);
       } else {
-        const desiredPolar = basePolar + orbit.polarOffset;
-        finalPolar = THREE.MathUtils.clamp(desiredPolar, 0.10, maxPolar);
-        // Prevent dead overshoot accumulation against the floor clamp
-        orbit.polarOffset = finalPolar - basePolar;
+        shootingMat.uniforms.uVis.value = 0;
       }
-
-      camCurrent.set(
-        lookCurrent.x + zoomedRadius * Math.sin(finalPolar) * Math.sin(baseAz),
-        lookCurrent.y + zoomedRadius * Math.cos(finalPolar),
-        lookCurrent.z + zoomedRadius * Math.sin(finalPolar) * Math.cos(baseAz)
-      );
-
-      if (lockedPolar === null) {
-        const minSafeY = THREE.MathUtils.lerp(0.05, 1.42, arcEase * Math.max(zoomEase, closeness));
-        if (camCurrent.y < minSafeY) {
-          camCurrent.y = minSafeY;
-        }
-      }
-
-      // Fade spiral stardust gently when zoomed tightly inside petals
-      spiralMat.uniforms.uOpacity.value = 0.72 * (1.0 - zoomEase * 0.75);
 
       if (divingRef.current) {
         diveElapsed = Math.min(DIVE_DURATION_SEC, diveElapsed + dt);
@@ -1750,7 +2368,6 @@ export default function RoseCanvas({
         }
       }
 
-      // Keep rose upright (rotX = 0); horizontal 360° orbit rotates roseRoot cleanly around Y
       roseRoot.rotation.y = orbit.rotY;
       roseRoot.rotation.x = 0;
 
