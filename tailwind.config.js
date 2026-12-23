@@ -30,6 +30,8 @@ export default {
         serif: ['"Cormorant Garamond"', 'Georgia', 'serif'],
         sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'monospace'],
+        urdu: ['"Noto Nastaliq Urdu"', 'serif'],
+        jp: ['"Noto Serif JP"', 'serif'],
       },
     },
   },

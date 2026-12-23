@@ -2,32 +2,30 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import FlightScene from './scenes/FlightScene';
 import HeartScene from './scenes/HeartScene';
-import RoseSceneStub from './scenes/RoseSceneStub';
+import RoseScene from './scenes/RoseScene';
+import LetterScene from './scenes/LetterScene';
+import BookingSceneStub from './scenes/BookingSceneStub';
 import FilmOverlay from './components/chrome/FilmOverlay';
 import MusicToggle from './components/chrome/MusicToggle';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
 
 function parseInspectionParams() {
   if (typeof window === 'undefined') {
-    return { initialStage: 'flight', lockedTime: null, initialRotDeg: null };
+    return { initialStage: 'flight', initialRotDeg: null, instantBloom: false };
   }
   const params = new URLSearchParams(window.location.search);
   const stageParam = params.get('stage');
-  const tParam = params.get('t');
   const rotParam = params.get('rot');
+  const instantParam = params.get('instant');
 
-  const initialStage =
-    stageParam === 'heart' || stageParam === 'rose' || stageParam === 'flight'
-      ? stageParam
-      : 'flight';
-
-  const parsedT = tParam !== null && tParam !== '' ? Number(tParam) : NaN;
-  const lockedTime = Number.isFinite(parsedT) ? parsedT : null;
+  const validStages = ['flight', 'heart', 'rose', 'letter', 'booking'];
+  const initialStage = validStages.includes(stageParam) ? stageParam : 'flight';
 
   const parsedRot = rotParam !== null && rotParam !== '' ? Number(rotParam) : NaN;
   const initialRotDeg = Number.isFinite(parsedRot) ? parsedRot : null;
+  const instantBloom = instantParam === '1' || instantParam === 'true';
 
-  return { initialStage, lockedTime, initialRotDeg };
+  return { initialStage, initialRotDeg, instantBloom };
 }
 
 /**
@@ -38,8 +36,8 @@ export default function App() {
   const inspection = useMemo(() => parseInspectionParams(), []);
   const [stage, setStage] = useState(inspection.initialStage);
   const [flightRunKey, setFlightRunKey] = useState(0);
-  const [activeLockedTime, setActiveLockedTime] = useState(inspection.lockedTime);
   const [activeRotDeg, setActiveRotDeg] = useState(inspection.initialRotDeg);
+  const [activeInstantBloom, setActiveInstantBloom] = useState(inspection.instantBloom);
   const { isPlaying, toggleMusic } = useAmbientAudio();
 
   const handleFlightHandoff = useCallback(() => {
@@ -48,7 +46,16 @@ export default function App() {
   }, []);
 
   const handleOpenRose = useCallback(() => {
+    setActiveInstantBloom(false);
     setStage('rose');
+  }, []);
+
+  const handleStepInsideLetter = useCallback(() => {
+    setStage('letter');
+  }, []);
+
+  const handleUnlockBooking = useCallback(() => {
+    setStage('booking');
   }, []);
 
   const handleBackToHeart = useCallback(() => {
@@ -56,8 +63,16 @@ export default function App() {
     setStage('heart');
   }, []);
 
+  const handleBackToRose = useCallback(() => {
+    setActiveInstantBloom(true);
+    setStage('rose');
+  }, []);
+
+  const handleBackToLetter = useCallback(() => {
+    setStage('letter');
+  }, []);
+
   const handleReplayFlight = useCallback(() => {
-    setActiveLockedTime(null);
     setActiveRotDeg(null);
     setFlightRunKey((k) => k + 1);
     setStage('flight');
@@ -71,11 +86,7 @@ export default function App() {
       {/* Silky crossfade scene orchestrator */}
       <AnimatePresence mode="sync">
         {stage === 'flight' && (
-          <FlightScene
-            key={`flight-${flightRunKey}`}
-            onHandoff={handleFlightHandoff}
-            lockedTime={activeLockedTime}
-          />
+          <FlightScene key={`flight-${flightRunKey}`} onHandoff={handleFlightHandoff} />
         )}
 
         {stage === 'heart' && (
@@ -88,11 +99,24 @@ export default function App() {
         )}
 
         {stage === 'rose' && (
-          <RoseSceneStub
+          <RoseScene
             key="rose"
+            onStepInside={handleStepInsideLetter}
             onBackToHeart={handleBackToHeart}
-            onReplayFlight={handleReplayFlight}
+            instantBloom={activeInstantBloom}
           />
+        )}
+
+        {stage === 'letter' && (
+          <LetterScene
+            key="letter"
+            onBackToRose={handleBackToRose}
+            onUnlockBooking={handleUnlockBooking}
+          />
+        )}
+
+        {stage === 'booking' && (
+          <BookingSceneStub key="booking" onBackToLetter={handleBackToLetter} />
         )}
       </AnimatePresence>
 

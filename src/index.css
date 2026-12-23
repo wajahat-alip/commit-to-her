@@ -116,3 +116,73 @@
   outline: 2px solid rgba(242, 207, 160, 0.8);
   outline-offset: 2px;
 }
+
+/* High-contrast luxury ink-and-champagne CTA for light cotton stationery surfaces (#FAF4E8) */
+.paper-ink-cta {
+  position: relative;
+  overflow: hidden;
+  background: #1C141E;
+  color: #FAF2E6;
+  border: 1px solid rgba(217, 179, 130, 0.62);
+  box-shadow: 0 8px 22px -10px rgba(28, 20, 30, 0.45);
+  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease;
+}
+
+.paper-ink-cta::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    115deg,
+    transparent 24%,
+    rgba(242, 207, 160, 0.85) 48%,
+    rgba(250, 242, 230, 0.92) 50%,
+    rgba(242, 207, 160, 0.65) 53%,
+    transparent 76%
+  );
+  background-size: 240% 100%;
+  background-position: 130% 0;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.45;
+  pointer-events: none;
+  transition: background-position 850ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease;
+}
+
+.paper-ink-cta:hover {
+  background: #271C29;
+  border-color: rgba(242, 207, 160, 0.85);
+  box-shadow: 0 12px 26px -10px rgba(28, 20, 30, 0.58);
+}
+
+.paper-ink-cta:hover::before {
+  background-position: -30% 0;
+  opacity: 0.95;
+}
+
+.paper-ink-cta:active {
+  transform: scale(0.985);
+}
+
+.paper-ink-cta:focus-visible {
+  outline: 2px solid #9E2A3B;
+  outline-offset: 3px;
+}
+
+/* Tactile warm cotton stationery elevation */
+.linen-paper-surface {
+  background-color: #FAF4E8;
+  background-image:
+    radial-gradient(ellipse 90% 80% at 22% 16%, rgba(255, 252, 246, 0.72), transparent 65%),
+    radial-gradient(ellipse 80% 70% at 85% 88%, rgba(226, 207, 180, 0.32), transparent 70%);
+  box-shadow:
+    0 28px 70px -18px rgba(0, 0, 0, 0.72),
+    0 2px 6px rgba(28, 20, 30, 0.25),
+    inset 0 1px 0 rgba(255, 253, 248, 0.85);
+}
