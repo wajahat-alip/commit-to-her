@@ -26,6 +26,9 @@ export const STORY_CONFIG = {
     earthWater: '/textures/earth-water.png',
   },
   media: {
+    videoMp4: '/media/flight_intro.mp4',
+    videoWebm: '/media/flight_intro.webm',
+    posterWebp: '/media/flight_poster.webp',
     bgMusic: '/audio/bg-music.mp3',
   },
   captions: [

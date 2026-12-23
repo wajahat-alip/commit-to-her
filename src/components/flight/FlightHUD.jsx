@@ -6,31 +6,34 @@ function easeInOutCubic(x) {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
-export default function FlightHUD({ currentTime }) {
-  const {
-    fromCode,
-    toCode,
-    distanceKm,
-    distanceCountdownEndSec,
-    captions,
-  } = STORY_CONFIG;
+/**
+ * Minimal Cinema HUD synced dynamically to normalized video progress (video.currentTime / video.duration)
+ * so countdown and captions automatically adapt to any 8-11s render duration.
+ */
+export default function FlightHUD({ progress = 0 }) {
+  const { fromCode, toCode, distanceKm, captions } = STORY_CONFIG;
 
-  const progress = Math.max(0, Math.min(1, currentTime / distanceCountdownEndSec));
-  const easedProgress = easeInOutCubic(progress);
+  const clampedProgress = Math.max(0, Math.min(1, progress));
+  // Distance hits 0 right around 90% of video duration (matching arrival/touchdown before handoff)
+  const travelProgress = Math.max(0, Math.min(1, clampedProgress / 0.9));
+  const easedProgress = easeInOutCubic(travelProgress);
   const remainingKm = Math.max(0, Math.round(distanceKm * (1 - easedProgress)));
   const formattedKm = remainingKm.toLocaleString('en-US');
 
-  // Fade top HUD softly as the stardust climax centers at 8.7s -> 9.2s
+  // Fade HUD in gracefully at start and out smoothly right before handoff
   const hudOpacity =
-    currentTime < 0.25
-      ? currentTime / 0.25
-      : currentTime > 8.75
-        ? Math.max(0, 1 - (currentTime - 8.75) / 0.45)
+    clampedProgress < 0.03
+      ? clampedProgress / 0.03
+      : clampedProgress > 0.92
+        ? Math.max(0, 1 - (clampedProgress - 0.92) / 0.08)
         : 1;
 
+  // Map caption timestamps proportionally against reference 9.5s duration
   const activeCaption = useMemo(() => {
-    return captions.find((c) => currentTime >= c.start && currentTime <= c.end) || null;
-  }, [captions, currentTime]);
+    const refDuration = STORY_CONFIG.flightDurationSec || 9.5;
+    const normT = clampedProgress * refDuration;
+    return captions.find((c) => normT >= c.start && normT <= c.end) || null;
+  }, [captions, clampedProgress]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-between px-6 py-8 sm:py-10">
@@ -51,7 +54,7 @@ export default function FlightHUD({ currentTime }) {
               style={{
                 width: `${(easedProgress * 100).toFixed(2)}%`,
                 background:
-                  'linear-gradient(90deg, rgba(230, 138, 153, 0.45), rgba(242, 207, 160, 0.92))',
+                  'linear-gradient(90deg, rgba(242, 116, 144, 0.55), rgba(255, 213, 158, 0.95))',
               }}
             />
             <div
@@ -87,7 +90,7 @@ export default function FlightHUD({ currentTime }) {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
               className="font-serif text-xl font-normal italic tracking-[0.015em] text-ivory-warm/92 sm:text-2xl md:text-[26px]"
               style={{ textShadow: '0 2px 18px rgba(7, 9, 19, 0.85)' }}
             >

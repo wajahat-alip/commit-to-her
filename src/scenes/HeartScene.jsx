@@ -14,7 +14,7 @@ export default function HeartScene({ onOpenNext, onReplayFlight, initialRotDeg =
       initial={{ opacity: instantReveal ? 1 : 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-20 h-full w-full overflow-hidden bg-ink-deep"
       aria-label={`Interactive heart crafted for ${receiverName}`}
     >

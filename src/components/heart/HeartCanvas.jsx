@@ -6,15 +6,14 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { disposeSceneResources } from '../../utils/webglDispose';
 
-const HEART_PARTICLE_COUNT = 7500;
-const AMBIENT_STAR_COUNT = 380;
-const BIRTH_DURATION_SEC = 1.65;
+const HEART_PARTICLE_COUNT = 6800;
+const AMBIENT_STAR_COUNT = 420;
+const BIRTH_DURATION_SEC = 1.8;
 
 const HEART_VERTEX_SHADER = /* glsl */ `
-  attribute vec3 aNormal;
-  attribute vec3 aSwirlDir;
-  attribute float aLayer; // 0 = sculpted outer shell (80%), 1 = soft inner sparkle (15%), 2 = outer halo (5%)
-  attribute float aGoldFlag; // 1 = champagne-gold starlight twinkle, 0 = dusty rose / sakura blush
+  attribute vec3 aBurstDir;
+  attribute float aCoreFactor;   // 1 = warm champagne inner heart, 0 = rich rose-pink outer shell
+  attribute float aTier;         // 0 = fine stardust (40%), 1 = medium bokeh orb (50%), 2 = hero star-twinkle (10%)
   attribute float aSeed;
   attribute float aSize;
 
@@ -24,70 +23,77 @@ const HEART_VERTEX_SHADER = /* glsl */ `
   uniform vec3 uPointerLocal;
   uniform float uPointerActive;
 
-  varying float vLayer;
-  varying float vGoldFlag;
-  varying float vRim;
-  varying float vHoverGlow;
+  varying float vCoreFactor;
+  varying float vTier;
   varying float vTwinkle;
+  varying float vHoverGlow;
   varying float vBirthFade;
+  varying float vCenterDensity;
+
+  // Compact 3D trigonometric curl-like organic drift
+  vec3 curlField(vec3 p, float t) {
+    float x = sin(p.y * 1.4 + t * 0.85) * cos(p.z * 1.3 - t * 0.65);
+    float y = sin(p.z * 1.4 + t * 0.72) * cos(p.x * 1.3 + t * 0.60);
+    float z = sin(p.x * 1.4 - t * 0.78) * cos(p.y * 1.3 + t * 0.68);
+    return vec3(x, y, z);
+  }
 
   void main() {
-    vLayer = aLayer;
-    vGoldFlag = aGoldFlag;
+    vCoreFactor = aCoreFactor;
+    vTier = aTier;
 
     float p = clamp(uProgress, 0.0, 1.0);
     float ease = 1.0 - pow(1.0 - p, 3.0);
 
-    // Graceful rising spiral assembly matching Phase 4's stardust ascent from Faisalabad
-    float swirlArc = (1.0 - ease);
-    float angle = swirlArc * (3.2 + aSeed * 1.4);
-    float cs = cos(angle);
-    float sn = sin(angle);
+    // Graceful 1.8s swirl-in burst assembly from [0, 0, 0]
+    float burstArc = sin(p * 3.14159265);
+    float swirlAngle = (1.0 - ease) * (2.8 + aSeed * 1.6);
+    float cs = cos(swirlAngle);
+    float sn = sin(swirlAngle);
 
     vec3 targetPos = position;
     vec3 swirled = vec3(
       targetPos.x * cs - targetPos.z * sn,
-      targetPos.y - swirlArc * 1.15,
+      targetPos.y,
       targetPos.x * sn + targetPos.z * cs
     );
-    vec3 pos = mix(swirled + aSwirlDir * swirlArc * 0.55, targetPos, ease);
+    vec3 pos = swirled * ease + aBurstDir * burstArc * 1.25;
 
-    // Realistic subtle double-beat ("lub-dub") heartbeat micro-pulse every ~1.5s
-    float beatPhase = mod(uTime, 1.5) / 1.5;
-    float lub = exp(-pow((beatPhase - 0.10) / 0.042, 2.0)) * 0.026;
-    float dub = exp(-pow((beatPhase - 0.24) / 0.052, 2.0)) * 0.015;
-    float pulseScale = 1.0 + (lub + dub) * ease;
-    pos *= pulseScale;
+    // Gentle organic breathing + subtle realistic "lub-dub" heartbeat shimmer
+    float breath = 1.0 + 0.015 * sin(uTime * 1.35);
+    float beatPhase = mod(uTime, 1.55) / 1.55;
+    float lub = exp(-pow((beatPhase - 0.11) / 0.044, 2.0)) * 0.028;
+    float dub = exp(-pow((beatPhase - 0.25) / 0.055, 2.0)) * 0.016;
+    pos *= mix(1.0, breath + lub + dub, ease);
 
-    // Gentle organic micro-drift (stronger on outer 5% halo dust, razor-tight on 80% sculpted shell)
-    float driftAmp = aLayer > 1.5 ? 0.055 : (aLayer > 0.5 ? 0.022 : 0.008);
-    pos.x += sin(uTime * 0.9 + aSeed * 37.0) * driftAmp * ease;
-    pos.y += cos(uTime * 0.8 + aSeed * 29.0) * driftAmp * ease;
-    pos.z += sin(uTime * 0.7 + aSeed * 43.0) * driftAmp * ease;
+    vec3 curl = curlField(targetPos * 0.72 + aSeed * 3.1, uTime + aSeed * 6.283);
+    pos += curl * (0.026 + (1.0 - aCoreFactor) * 0.022) * ease;
 
-    // Subtle cursor sparkle shimmer & gentle repulsion on hover
+    // Subtle cursor sparkle parallax & gentle repulsion
     vec3 toPt = pos - uPointerLocal;
-    float dist = length(toPt);
-    float hover = smoothstep(0.85, 0.0, dist) * uPointerActive * ease;
-    vec3 pushDir = dist > 0.0001 ? normalize(toPt) : vec3(0.0, 1.0, 0.0);
-    pos += pushDir * hover * 0.12;
+    float ptrDist = length(toPt);
+    float hover = smoothstep(1.05, 0.0, ptrDist) * uPointerActive * ease;
+    vec3 pushDir = ptrDist > 0.0001 ? normalize(toPt) : vec3(0.0, 1.0, 0.0);
+    pos += pushDir * hover * 0.22;
     vHoverGlow = hover;
 
-    // View-space silhouette Fresnel rim to sharpen sculpted 3D volume from front & 60 deg side angles
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-    vec3 viewN = normalize(normalMatrix * aNormal);
-    vec3 viewDir = normalize(-mvPos.xyz);
-    vRim = 1.0 - abs(dot(viewN, viewDir));
 
-    // Individual twinkling starlight rhythm
-    float speed = aGoldFlag > 0.5 ? (2.6 + aSeed * 2.8) : (1.5 + aSeed * 1.8);
-    vTwinkle = 0.62 + 0.38 * sin(uTime * speed + aSeed * 62.83);
-    vBirthFade = smoothstep(0.0, 0.18, p);
+    // Track screen-space proximity to heart spine/center to gently prevent additive white pile-up on 60 deg rotation
+    vec4 centerMv = modelViewMatrix * vec4(0.0, 0.05, 0.0, 1.0);
+    float radialScreenDist = length(mvPos.xy - centerMv.xy);
+    vCenterDensity = smoothstep(0.0, 0.92, radialScreenDist);
 
-    // Fine delicate twinkling star points (NEVER giant blurry snowballs)
+    // Sparkling twinkle cadence (hero star-twinkles pulse more vibrantly)
+    float twSpeed = aTier > 1.5 ? (3.0 + aSeed * 3.2) : (1.5 + aSeed * 2.0);
+    vTwinkle = 0.65 + 0.35 * sin(uTime * twSpeed + aSeed * 52.0);
+    vBirthFade = smoothstep(0.0, 0.16, p);
+
+    // Varied circular Gaussian bokeh sizing with smooth depth attenuation
     float depthScale = 6.2 / max(-mvPos.z, 1.0);
-    float sizeBoost = 1.0 + hover * 0.45 + (aGoldFlag > 0.5 ? 0.22 * vTwinkle : 0.0);
-    gl_PointSize = clamp(aSize * sizeBoost * uPixelRatio * depthScale, 1.5, 7.2 * uPixelRatio);
+    float sizeBoost = 1.0 + hover * 0.35 + (aTier > 1.5 ? 0.28 * vTwinkle : 0.0) + burstArc * 0.16;
+    float maxPx = aTier > 1.5 ? 20.0 : (aTier > 0.5 ? 12.5 : 6.5);
+    gl_PointSize = clamp(aSize * sizeBoost * uPixelRatio * depthScale, 1.5, maxPx * uPixelRatio);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -95,48 +101,66 @@ const HEART_VERTEX_SHADER = /* glsl */ `
 const HEART_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
-  varying float vLayer;
-  varying float vGoldFlag;
-  varying float vRim;
-  varying float vHoverGlow;
+  varying float vCoreFactor;
+  varying float vTier;
   varying float vTwinkle;
+  varying float vHoverGlow;
   varying float vBirthFade;
+  varying float vCenterDensity;
 
   void main() {
     vec2 uv = (gl_PointCoord - 0.5) * 2.0;
     float d = length(uv);
     if (d > 1.0) discard;
 
-    // Crisp pinpoint starlight Gaussian falloff (zero square corners, zero cloudy center smear)
-    float star = exp(-d * d * 5.6) * (1.0 - smoothstep(0.66, 1.0, d));
+    // Linear-space vibrant warm palette (ACESFilmic + OutputPass keep these saturated & glowing, never dull grey!):
+    // #F27490 rich rose-pink        -> linear approx (0.95, 0.14, 0.30)
+    // #FFB6C8 luminous sakura blush -> linear approx (1.00, 0.42, 0.56)
+    // #FFD59E warm champagne-gold   -> linear approx (1.00, 0.65, 0.32)
+    // #FFF3DC golden-ivory twinkle  -> linear approx (1.00, 0.90, 0.72)
+    vec3 rosePink      = vec3(0.95, 0.14, 0.30);
+    vec3 sakuraBlush   = vec3(1.00, 0.42, 0.56);
+    vec3 champagneGold = vec3(1.00, 0.65, 0.32);
+    vec3 ivoryPeak     = vec3(1.00, 0.90, 0.72);
 
-    // Refined velvet jewelry palette:
-    // Rich dusty crimson-rose outer rim (#D95D7E), soft sakura blush mid-shell (#F6B3C2), champagne-gold starlight (#F7D9A8)
-    vec3 crimsonRose = vec3(0.851, 0.365, 0.494);   // #D95D7E
-    vec3 sakuraBlush = vec3(0.965, 0.702, 0.761);   // #F6B3C2
-    vec3 champagneGold = vec3(0.969, 0.851, 0.659); // #F7D9A8
+    vec3 col = mix(rosePink, sakuraBlush, smoothstep(0.12, 0.62, vCoreFactor));
+    col = mix(col, champagneGold, smoothstep(0.55, 0.96, vCoreFactor));
 
-    // Sculpted rim shading: deeper velvet rose near edge silhouette, soft sakura blush across facing contours
-    vec3 shellCol = mix(sakuraBlush, crimsonRose, smoothstep(0.15, 0.85, vRim));
-    vec3 baseCol = mix(shellCol, champagneGold, vGoldFlag);
+    // Radial Gaussian bokeh profile per tier
+    float bokeh = 0.0;
+    float baseAlpha = 0.30;
 
-    // Subtle champagne sparkle when pointer hovers nearby
-    baseCol = mix(baseCol, champagneGold, vHoverGlow * 0.72);
+    if (vTier > 1.5) {
+      // 10% Hero sparkling star-twinkles: bright golden-ivory center peak + delicate warm halo
+      float halo = exp(-d * d * 4.2) * (1.0 - smoothstep(0.68, 1.0, d));
+      float core = exp(-d * d * 18.0);
+      float flareX = exp(-abs(uv.y) * 14.0) * exp(-abs(uv.x) * 3.8) * 0.42;
+      float flareY = exp(-abs(uv.x) * 14.0) * exp(-abs(uv.y) * 3.8) * 0.42;
+      bokeh = halo * 0.68 + core * 0.82 + (flareX + flareY) * vTwinkle;
+      col = mix(mix(sakuraBlush, champagneGold, 0.68), ivoryPeak, clamp(core * 0.9 + vTwinkle * 0.25, 0.0, 1.0));
+      baseAlpha = mix(0.36, 0.44, vTwinkle);
+    } else if (vTier > 0.5) {
+      // 50% Lush medium glowing bokeh orbs
+      bokeh = exp(-d * d * 3.6) * (1.0 - smoothstep(0.72, 1.0, d));
+      float innerWarm = exp(-d * d * 10.5) * 0.32;
+      col = mix(col, champagneGold, innerWarm * (0.35 + 0.65 * vCoreFactor));
+      baseAlpha = mix(0.22, 0.31, vCoreFactor);
+    } else {
+      // 40% Fine shimmering stardust filler
+      bokeh = exp(-d * d * 5.2) * (1.0 - smoothstep(0.68, 1.0, d));
+      baseAlpha = mix(0.23, 0.33, vCoreFactor);
+    }
 
-    // Calibrated pre-bloom luminance & opacity (0.35 - 0.65) so overlapping particles stay velvety & NEVER smudge white
-    float baseAlpha = vLayer < 0.5
-      ? mix(0.48, 0.65, vRim * 0.65 + vGoldFlag * 0.35)   // 80% sculpted outer shell
-      : (vLayer < 1.5 ? 0.30 : 0.42);                     // 15% soft inner sparkle / 5% drifting halo
+    // Subtle cursor shimmer lifts color warmly toward golden-ivory
+    col = mix(col, ivoryPeak, vHoverGlow * 0.55);
 
-    // Lush crimson-rose & sakura blush shell with champagne-gold starlight twinkles glinting cleanly above bloom threshold
-    float energy = vGoldFlag > 0.5
-      ? mix(0.92, 1.32, vTwinkle)
-      : mix(0.64, 0.86, vRim * 0.55 + 0.45);
-    energy += vHoverGlow * 0.45;
+    // Gentle central pile-up attenuation so both 0 deg and 60 deg stay lush pink-gold (ZERO white blowout!)
+    float antiBlowout = mix(0.72, 1.0, vCenterDensity);
+    float energy = (vTier > 1.5 ? 1.12 : 0.90) + vHoverGlow * 0.38;
 
-    float finalAlpha = star * baseAlpha * vTwinkle * vBirthFade;
+    float finalAlpha = bokeh * baseAlpha * antiBlowout * vTwinkle * vBirthFade;
     if (finalAlpha < 0.004) discard;
-    gl_FragColor = vec4(baseCol * energy, finalAlpha);
+    gl_FragColor = vec4(col * energy, finalAlpha);
   }
 `;
 
@@ -146,11 +170,13 @@ const STAR_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
   varying float vAlpha;
+  varying float vGold;
 
   void main() {
+    vGold = step(0.72, aSeed);
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vAlpha = 0.18 + 0.24 * (0.5 + 0.5 * sin(uTime * (0.85 + aSeed * 1.3) + aSeed * 50.0));
-    gl_PointSize = clamp(aSize * uPixelRatio * (5.0 / max(-mvPos.z, 1.0)), 1.0, 3.2 * uPixelRatio);
+    vAlpha = 0.16 + 0.28 * (0.5 + 0.5 * sin(uTime * (0.9 + aSeed * 1.4) + aSeed * 50.0));
+    gl_PointSize = clamp(aSize * uPixelRatio * (5.2 / max(-mvPos.z, 1.0)), 1.0, 3.6 * uPixelRatio);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -158,171 +184,157 @@ const STAR_VERTEX_SHADER = /* glsl */ `
 const STAR_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
   varying float vAlpha;
+  varying float vGold;
   void main() {
     float d = length((gl_PointCoord - 0.5) * 2.0);
     if (d > 1.0) discard;
-    float soft = exp(-d * d * 5.0);
-    gl_FragColor = vec4(0.96, 0.91, 0.85, soft * vAlpha);
+    float soft = exp(-d * d * 4.6);
+    vec3 col = mix(vec3(0.95, 0.88, 0.82), vec3(1.0, 0.72, 0.38), vGold);
+    gl_FragColor = vec4(col, soft * vAlpha);
   }
 `;
 
 /**
- * Exact 3D Taubin Implicit Heart Equation:
- * F(x, y, z) = (x^2 + 2.25*y^2 + z^2 - 1)^3 - x^2*z^3 - (9/80)*y^2*z^3
- * Note: In Taubin's coordinates, x is horizontal width, z is vertical height (lobes +z, tip -z), y is front-back thickness.
- * Mapped upright into Three.js as: ThreeX = x, ThreeY = z, ThreeZ = y.
+ * Precomputes an arc-length CDF table for the parametric heart curve so sampling `t`
+ * produces 100% uniform particle density across lobes, cleft, and tip (ZERO vertical seam pile-up!).
  */
-function evalHeartF(x, y, z) {
-  const a = x * x + 2.25 * y * y + z * z - 1.0;
-  const z3 = z * z * z;
-  return a * a * a - x * x * z3 - 0.1125 * y * y * z3;
+function buildHeartArcLengthTable(samples = 1024) {
+  const ts = new Float32Array(samples + 1);
+  const cdf = new Float32Array(samples + 1);
+  const evalXY = (t) => {
+    const s = Math.sin(t);
+    return [
+      16 * s * s * s,
+      13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t),
+    ];
+  };
+
+  let [prevX, prevY] = evalXY(0);
+  ts[0] = 0;
+  cdf[0] = 0;
+  for (let i = 1; i <= samples; i += 1) {
+    const t = (i / samples) * Math.PI * 2;
+    const [x, y] = evalXY(t);
+    const segLen = Math.hypot(x - prevX, y - prevY);
+    ts[i] = t;
+    cdf[i] = cdf[i - 1] + segLen;
+    prevX = x;
+    prevY = y;
+  }
+  const totalLen = cdf[samples];
+  for (let i = 0; i <= samples; i += 1) {
+    cdf[i] /= totalLen;
+  }
+  return { ts, cdf, samples };
+}
+
+function sampleUniformHeartT(table, u) {
+  let lo = 0;
+  let hi = table.samples;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (table.cdf[mid] < u) lo = mid + 1;
+    else hi = mid;
+  }
+  const idx = Math.max(1, lo);
+  const c0 = table.cdf[idx - 1];
+  const c1 = table.cdf[idx];
+  const frac = c1 > c0 ? (u - c0) / (c1 - c0) : 0;
+  return table.ts[idx - 1] + frac * (table.ts[idx] - table.ts[idx - 1]);
 }
 
 /**
- * Solves exact surface intersection along ray C + t*dir where F = 0 via 14-step bisection
- * (guarantees |F| < 1e-4 << 0.06 uniformly across lobes, cleft, waist, and bottom apex!).
+ * Generates a lush, full-volume sculpted 3D parametric heart:
+ * x(t) = 16 sin^3(t)
+ * y(t) = 13 cos(t) - 5 cos(2t) - 2 cos(3t) - cos(4t)
+ * with arc-length uniform angular sampling and rich smooth 3D Z-thickness.
  */
-function solveHeartSurfaceRadius(dx, dy, dz) {
-  const cx = 0.0;
-  const cy = 0.0;
-  const cz = 0.14; // strictly inside heart: F(0, 0, 0.14) = -0.94 < 0
-  let lo = 0.0;
-  let hi = 1.65;
-  for (let step = 0; step < 14; step += 1) {
-    const mid = (lo + hi) * 0.5;
-    if (evalHeartF(cx + dx * mid, cy + dy * mid, cz + dz * mid) < 0.0) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return (lo + hi) * 0.5;
-}
-
-function buildSculptedHeartGeometry() {
+function buildVolumetricParametricHeart() {
   const positions = new Float32Array(HEART_PARTICLE_COUNT * 3);
-  const normals = new Float32Array(HEART_PARTICLE_COUNT * 3);
-  const swirlDirs = new Float32Array(HEART_PARTICLE_COUNT * 3);
-  const layers = new Float32Array(HEART_PARTICLE_COUNT);
-  const goldFlags = new Float32Array(HEART_PARTICLE_COUNT);
+  const burstDirs = new Float32Array(HEART_PARTICLE_COUNT * 3);
+  const coreFactors = new Float32Array(HEART_PARTICLE_COUNT);
+  const tiers = new Float32Array(HEART_PARTICLE_COUNT);
   const seeds = new Float32Array(HEART_PARTICLE_COUNT);
   const sizes = new Float32Array(HEART_PARTICLE_COUNT);
 
-  const shellCount = Math.floor(HEART_PARTICLE_COUNT * 0.80); // 80% razor-crisp outer shell
-  const innerCount = Math.floor(HEART_PARTICLE_COUNT * 0.15); // 15% soft inner sparkle
-  const haloCount = HEART_PARTICLE_COUNT - shellCount - innerCount; // 5% outer halo
-  const scale = 0.90;
-  const centerZ = 0.14;
+  const scale = 0.072;
+  const arcTable = buildHeartArcLengthTable(1024);
 
-  // Deterministic pseudo-random generator for museum-consistent balanced stardust distribution
-  let rngState = 24860731;
+  // Deterministic PRNG for consistent balanced stardust distribution
+  let rng = 20261223;
   const rand = () => {
-    rngState = (rngState * 1664525 + 1013904223) >>> 0;
-    return rngState / 4294967296;
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
   };
 
   for (let i = 0; i < HEART_PARTICLE_COUNT; i += 1) {
-    // Independently stratify Fibonacci sampling inside EACH layer so all 3 layers cover 100% of the heart (lobes to V-tip!)
-    let layer = 0;
-    let layerIdx = i;
-    let layerTotal = shellCount;
-    let radialMult = 1.0;
+    // Arc-length uniform sampling eliminates vertical cleft/tip pile-up seams completely!
+    const t = sampleUniformHeartT(arcTable, rand());
+    const sinT = Math.sin(t);
+    const hx = 16 * sinT * sinT * sinT;
+    const hy =
+      13 * Math.cos(t) -
+      5 * Math.cos(2 * t) -
+      2 * Math.cos(3 * t) -
+      Math.cos(4 * t);
 
-    if (i < shellCount) {
-      // 80% Tightly sculpted outer shell (|F| << 0.06)
-      layer = 0;
-      layerIdx = i;
-      layerTotal = shellCount;
-      radialMult = 0.986 + rand() * 0.024;
-    } else if (i < shellCount + innerCount) {
-      // 15% Soft inner sparkle (sparse so rotating 60 deg never smears white in center)
-      layer = 1;
-      layerIdx = i - shellCount;
-      layerTotal = innerCount;
-      radialMult = 0.34 + Math.pow(rand(), 0.45) * 0.58;
+    // Rich area-weighted volumetric fill (54% sculpted outer/mid shell, 46% velvety glowing interior)
+    const isShell = rand() < 0.54;
+    const radial = isShell
+      ? 0.72 + Math.pow(rand(), 0.72) * 0.29
+      : Math.sqrt(rand()) * 0.78;
+
+    // Smooth pillowed 3D Z-volume so the heart looks full and luminous from both 0° front and 60° side angles
+    const lobeBulge = Math.pow(Math.abs(sinT), 0.58);
+    const domeCurve = Math.sqrt(Math.max(0.08, 1.0 - radial * radial * 0.58));
+    const maxZ = (4.8 + 4.8 * lobeBulge) * domeCurve;
+    const zSign = rand() < 0.5 ? -1 : 1;
+    const zVal = isShell
+      ? zSign * Math.pow(rand(), 0.48) * maxZ
+      : (rand() * 2 - 1) * maxZ * 0.88;
+
+    // Slight velvety micro-scatter so shell & interior fuse seamlessly
+    const scatter = (1.0 - radial * 0.25) * 0.045;
+    const px = hx * radial * scale + (rand() - 0.5) * scatter;
+    const py = (hy * radial + 1.9) * scale + (rand() - 0.5) * scatter;
+    const pz = zVal * scale + (rand() - 0.5) * scatter;
+
+    positions[i * 3] = px;
+    positions[i * 3 + 1] = py;
+    positions[i * 3 + 2] = pz;
+
+    // Outward spherical burst vector from [0, 0, 0]
+    const theta = rand() * Math.PI * 2;
+    const phi = Math.acos(2 * rand() - 1);
+    const burstMag = 0.5 + rand() * 1.4;
+    burstDirs[i * 3] = Math.sin(phi) * Math.cos(theta) * burstMag;
+    burstDirs[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * burstMag;
+    burstDirs[i * 3 + 2] = Math.cos(phi) * burstMag;
+
+    // Smooth gradient from rich rose-pink outer edge (0.0) to warm champagne-gold interior (1.0)
+    coreFactors[i] = Math.max(0, Math.min(1, 1.0 - Math.pow(radial, 1.35) + (rand() - 0.5) * 0.16));
+
+    // Tier distribution: 10% hero star-twinkles, 50% medium bokeh orbs, 40% fine shimmering stardust
+    const tierRoll = rand();
+    if (tierRoll < 0.10) {
+      tiers[i] = 2.0;
+      sizes[i] = 6.8 + rand() * 5.2;
+    } else if (tierRoll < 0.60) {
+      tiers[i] = 1.0;
+      sizes[i] = 4.0 + rand() * 3.6;
     } else {
-      // 5% Outer drifting stardust halo
-      layer = 2;
-      layerIdx = i - shellCount - innerCount;
-      layerTotal = haloCount;
-      radialMult = 1.05 + Math.pow(rand(), 1.4) * 0.24;
+      tiers[i] = 0.0;
+      sizes[i] = 1.8 + rand() * 1.9;
     }
 
-    const golden = (layerIdx + 0.5) / layerTotal;
-    const cosPhi = 1.0 - 2.0 * golden + (rand() - 0.5) * 0.04;
-    const clampedCos = Math.max(-0.999, Math.min(0.999, cosPhi));
-    const sinPhi = Math.sqrt(1.0 - clampedCos * clampedCos);
-    const theta = layerIdx * 2.399963229728653 + (rand() - 0.5) * 0.16;
-
-    // Slight Y-stretch in direction space to compensate for Taubin's narrower front-back y-axis
-    let dx = sinPhi * Math.cos(theta);
-    let dy = sinPhi * Math.sin(theta) * 0.72;
-    let dz = clampedCos;
-    const invLen = 1.0 / Math.hypot(dx, dy, dz);
-    dx *= invLen;
-    dy *= invLen;
-    dz *= invLen;
-
-    const rSurf = solveHeartSurfaceRadius(dx, dy, dz);
-
-    const r = rSurf * radialMult;
-    const hx = dx * r;
-    const hy = dy * r;
-    const hz = centerZ + dz * r;
-
-    // Compute true implicit gradient grad(F) for accurate 3D surface normal shading
-    const a = hx * hx + 2.25 * hy * hy + hz * hz - 1.0;
-    const a2 = 3.0 * a * a;
-    const z2 = hz * hz;
-    const z3 = z2 * hz;
-    let gx = a2 * 2.0 * hx - 2.0 * hx * z3;
-    let gy = a2 * 4.5 * hy - 0.225 * hy * z3;
-    let gz = a2 * 2.0 * hz - 3.0 * hx * hx * z2 - 0.3375 * hy * hy * z2;
-    const gLen = Math.hypot(gx, gy, gz);
-    if (gLen > 1e-4) {
-      gx /= gLen;
-      gy /= gLen;
-      gz /= gLen;
-    } else {
-      gx = dx;
-      gy = dy;
-      gz = dz;
-    }
-
-    // Upright Three.js mapping: X = hx, Y = hz (lobes up, tip down), Z = hy (front-back 3D thickness)
-    positions[i * 3] = hx * scale;
-    positions[i * 3 + 1] = (hz - 0.08) * scale;
-    positions[i * 3 + 2] = hy * scale;
-
-    normals[i * 3] = gx;
-    normals[i * 3 + 1] = gz;
-    normals[i * 3 + 2] = gy;
-
-    // Gentle outward spiral scatter vector for birth assembly
-    const sTheta = rand() * Math.PI * 2;
-    const sRad = 0.35 + rand() * 0.95;
-    swirlDirs[i * 3] = Math.cos(sTheta) * sRad;
-    swirlDirs[i * 3 + 1] = (rand() - 0.5) * 0.8;
-    swirlDirs[i * 3 + 2] = Math.sin(sTheta) * sRad;
-
-    layers[i] = layer;
-    // ~18% organic champagne-gold starlight twinkles distributed naturally across shell & halo
-    goldFlags[i] = rand() < (layer === 2 ? 0.42 : 0.17) ? 1.0 : 0.0;
     seeds[i] = rand();
-    sizes[i] =
-      layer === 0
-        ? (goldFlags[i] > 0.5 ? 2.5 + rand() * 2.1 : 1.7 + rand() * 1.6)
-        : layer === 1
-          ? 1.4 + rand() * 1.3
-          : 1.6 + rand() * 1.7;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aNormal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('aSwirlDir', new THREE.BufferAttribute(swirlDirs, 3));
-  geo.setAttribute('aLayer', new THREE.BufferAttribute(layers, 1));
-  geo.setAttribute('aGoldFlag', new THREE.BufferAttribute(goldFlags, 1));
+  geo.setAttribute('aBurstDir', new THREE.BufferAttribute(burstDirs, 3));
+  geo.setAttribute('aCoreFactor', new THREE.BufferAttribute(coreFactors, 1));
+  geo.setAttribute('aTier', new THREE.BufferAttribute(tiers, 1));
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
   geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   return geo;
@@ -341,7 +353,7 @@ function buildAmbientStarGeometry() {
     positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
     positions[i * 3 + 2] = r * Math.cos(phi) - 2.0;
     seeds[i] = Math.random();
-    sizes[i] = 1.1 + Math.random() * 2.1;
+    sizes[i] = 1.1 + Math.random() * 2.3;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -363,13 +375,13 @@ export default function HeartCanvas({ initialRotDeg = null }) {
     const aspect = width / height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const calcCameraZ = (a) => Math.min(Math.max(a < 1.15 ? 6.7 / Math.max(a, 0.72) : 5.9, 5.9), 8.6);
+    const calcCameraZ = (a) => Math.min(Math.max(a < 1.15 ? 6.8 / Math.max(a, 0.72) : 6.0, 6.0), 8.6);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#070913');
 
     const camera = new THREE.PerspectiveCamera(40, aspect, 0.1, 100);
-    camera.position.set(0, -0.16, calcCameraZ(aspect));
+    camera.position.set(0, -0.14, calcCameraZ(aspect));
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -379,18 +391,18 @@ export default function HeartCanvas({ initialRotDeg = null }) {
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    renderer.toneMappingExposure = 1.05;
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.style.cursor = 'grab';
     container.appendChild(renderer.domElement);
 
-    // Subtle luxury jewelry bloom (exact calibrated params: strength 0.42, radius 0.55, threshold 0.45)
+    // Radiant, warm rose-gold bloom calibrated with linear colors (zero washed-out grey, zero white smear)
     const composer = new EffectComposer(renderer);
     composer.setPixelRatio(dpr);
     composer.setSize(width, height);
 
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.42, 0.55, 0.45);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.58, 0.65, 0.28);
     const outputPass = new OutputPass();
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
@@ -412,12 +424,12 @@ export default function HeartCanvas({ initialRotDeg = null }) {
     const ambientStars = new THREE.Points(starGeo, starMat);
     scene.add(ambientStars);
 
-    // Sculpted 3D Heart positioned cleanly in upper-center optical space above single-line editorial UI
+    // Lush volumetric parametric 3D Heart positioned cleanly above single-line editorial UI
     const heartGroup = new THREE.Group();
-    heartGroup.position.set(0, 0.38, 0);
+    heartGroup.position.set(0, 0.42, 0);
     scene.add(heartGroup);
 
-    const heartGeo = buildSculptedHeartGeometry();
+    const heartGeo = buildVolumetricParametricHeart();
     const heartMat = new THREE.ShaderMaterial({
       vertexShader: HEART_VERTEX_SHADER,
       fragmentShader: HEART_FRAGMENT_SHADER,
@@ -588,7 +600,7 @@ export default function HeartCanvas({ initialRotDeg = null }) {
     <div
       ref={containerRef}
       className="h-full w-full"
-      aria-label="Interactive sculpted 3D particle heart"
+      aria-label="Interactive luminous 3D particle heart"
     />
   );
 }
