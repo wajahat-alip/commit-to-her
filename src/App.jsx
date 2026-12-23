@@ -11,21 +11,25 @@ import { useAmbientAudio } from './hooks/useAmbientAudio';
 
 function parseInspectionParams() {
   if (typeof window === 'undefined') {
-    return { initialStage: 'flight', initialRotDeg: null, instantBloom: false };
+    return { initialStage: 'flight', initialRotDeg: null, roseTime: null, roseZoom: false };
   }
   const params = new URLSearchParams(window.location.search);
   const stageParam = params.get('stage');
   const rotParam = params.get('rot');
-  const instantParam = params.get('instant');
+  const tParam = params.get('t');
+  const zoomParam = params.get('zoom');
 
   const validStages = ['flight', 'heart', 'rose', 'letter', 'booking'];
   const initialStage = validStages.includes(stageParam) ? stageParam : 'flight';
 
   const parsedRot = rotParam !== null && rotParam !== '' ? Number(rotParam) : NaN;
   const initialRotDeg = Number.isFinite(parsedRot) ? parsedRot : null;
-  const instantBloom = instantParam === '1' || instantParam === 'true';
 
-  return { initialStage, initialRotDeg, instantBloom };
+  const parsedT = tParam !== null && tParam !== '' ? Number(tParam) : NaN;
+  const roseTime = Number.isFinite(parsedT) ? parsedT : null;
+  const roseZoom = zoomParam === '1' || zoomParam === 'true';
+
+  return { initialStage, initialRotDeg, roseTime, roseZoom };
 }
 
 /**
@@ -37,7 +41,8 @@ export default function App() {
   const [stage, setStage] = useState(inspection.initialStage);
   const [flightRunKey, setFlightRunKey] = useState(0);
   const [activeRotDeg, setActiveRotDeg] = useState(inspection.initialRotDeg);
-  const [activeInstantBloom, setActiveInstantBloom] = useState(inspection.instantBloom);
+  const [activeRoseTime, setActiveRoseTime] = useState(inspection.roseTime);
+  const [activeRoseZoom, setActiveRoseZoom] = useState(inspection.roseZoom);
   const { isPlaying, toggleMusic } = useAmbientAudio();
 
   const handleFlightHandoff = useCallback(() => {
@@ -46,7 +51,8 @@ export default function App() {
   }, []);
 
   const handleOpenRose = useCallback(() => {
-    setActiveInstantBloom(false);
+    setActiveRoseTime(null);
+    setActiveRoseZoom(false);
     setStage('rose');
   }, []);
 
@@ -64,7 +70,8 @@ export default function App() {
   }, []);
 
   const handleBackToRose = useCallback(() => {
-    setActiveInstantBloom(true);
+    setActiveRoseTime(null);
+    setActiveRoseZoom(false);
     setStage('rose');
   }, []);
 
@@ -103,7 +110,8 @@ export default function App() {
             key="rose"
             onStepInside={handleStepInsideLetter}
             onBackToHeart={handleBackToHeart}
-            instantBloom={activeInstantBloom}
+            lockedTime={activeRoseTime}
+            initialZoom={activeRoseZoom}
           />
         )}
 

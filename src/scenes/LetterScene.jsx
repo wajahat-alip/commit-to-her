@@ -29,12 +29,16 @@ export default function LetterScene({ onBackToRose, onUnlockBooking }) {
   const openTimerRef = useRef(null);
   const dustMotes = useAmbientDustMotes(36);
 
+  // Exact opening choreography:
+  // 0.00s -> 0.35s: wax seal releases with gold sparkle burst
+  // 0.25s -> 0.90s: top triangular flap hinges open -180deg (dropping to z-12 at ~0.56s)
+  // 0.75s -> 1.45s: teaser card smoothly slides UP out of the inside pocket ('teaser')
   const handleSealTap = useCallback(() => {
     if (envelopeState !== 'closed') return;
     setEnvelopeState('opening');
     openTimerRef.current = window.setTimeout(() => {
       setEnvelopeState('teaser');
-    }, 460);
+    }, 750);
   }, [envelopeState]);
 
   const handleReadMore = useCallback(() => {
@@ -90,7 +94,7 @@ export default function LetterScene({ onBackToRose, onUnlockBooking }) {
         ))}
       </div>
 
-      {/* Discreet Top-Left Back to Rose Control (balanced symmetrically with MusicToggle at top-right) */}
+      {/* Discreet Top-Left Back to Rose Control */}
       <button
         type="button"
         onClick={onBackToRose}
@@ -101,17 +105,17 @@ export default function LetterScene({ onBackToRose, onUnlockBooking }) {
         <span>Back to Rose</span>
       </button>
 
-      {/* Main Centered Stationery Stage */}
-      <div className="relative z-10 flex w-full items-center justify-center">
-        <AnimatePresence mode="wait">
+      {/* Main Centered Stationery Stage — simultaneous crossfade eliminates any dark grey box flash on Read More! */}
+      <div className="relative z-10 h-full w-full">
+        <AnimatePresence mode="sync">
           {envelopeState !== 'reading' ? (
             <motion.div
               key="envelope-phase"
-              initial={{ opacity: 0, y: 16 }}
+              initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: -12 }}
+              exit={{ opacity: 0, scale: 0.96, y: -10 }}
               transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-              className="flex w-full justify-center"
+              className="absolute inset-0 flex items-center justify-center"
             >
               <VintageEnvelope
                 envelopeState={envelopeState}
@@ -120,7 +124,16 @@ export default function LetterScene({ onBackToRose, onUnlockBooking }) {
               />
             </motion.div>
           ) : (
-            <ScrapbookLetter key="letter-phase" onUnlockBooking={onUnlockBooking} />
+            <motion.div
+              key="letter-phase"
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute inset-0 flex items-center justify-center"
+            >
+              <ScrapbookLetter onUnlockBooking={onUnlockBooking} />
+            </motion.div>
           )}
         </AnimatePresence>
       </div>
