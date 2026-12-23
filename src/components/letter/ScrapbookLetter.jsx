@@ -10,10 +10,8 @@ import { STORY_CONFIG } from '../../config/storyConfig';
  */
 export default function ScrapbookLetter({ onUnlockBooking }) {
   const [page, setPage] = useState(1);
-  const [direction, setDirection] = useState(1);
 
   const goToPage = (nextPage) => {
-    setDirection(nextPage > page ? 1 : -1);
     setPage(nextPage);
   };
 
@@ -54,18 +52,18 @@ export default function ScrapbookLetter({ onUnlockBooking }) {
           <path d="M109,192 C136,180 150,196 134,206 C122,210 114,200 109,192 Z" />
         </svg>
 
-        {/* Page Content with Silky Editorial Page-Turn Transition */}
-        <AnimatePresence mode="wait" custom={direction}>
-          {page === 1 ? (
-            <motion.article
-              key="letter-page-1"
-              custom={direction}
-              initial={{ opacity: 0, x: direction * 26, rotateY: direction * 6 }}
-              animate={{ opacity: 1, x: 0, rotateY: 0 }}
-              exit={{ opacity: 0, x: direction * -26, rotateY: direction * -6 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 flex flex-col"
-            >
+        {/* Overlapping Ink Crossfade inside Static Cotton Paper Sheet (ZERO blank white flash!) */}
+        <div className="relative z-10 grid">
+          <AnimatePresence initial={false} mode="sync">
+            {page === 1 ? (
+              <motion.article
+                key="letter-page-1"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="col-start-1 row-start-1 flex flex-col"
+              >
               {/* Top Page Meta Header */}
               <header className="mb-5 flex items-center justify-between border-b border-[#D9C3A3]/70 pb-3">
                 <span className="tabular-nums-strict font-mono text-[10.5px] tracking-[0.18em] text-[#7D6347]">
@@ -116,16 +114,15 @@ export default function ScrapbookLetter({ onUnlockBooking }) {
                 </button>
               </footer>
             </motion.article>
-          ) : (
-            <motion.article
-              key="letter-page-2"
-              custom={direction}
-              initial={{ opacity: 0, x: direction * 26, rotateY: direction * 6 }}
-              animate={{ opacity: 1, x: 0, rotateY: 0 }}
-              exit={{ opacity: 0, x: direction * -26, rotateY: direction * -6 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 flex flex-col"
-            >
+            ) : (
+              <motion.article
+                key="letter-page-2"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="col-start-1 row-start-1 flex flex-col"
+              >
               {/* Top Page Meta Header */}
               <header className="mb-4 flex items-center justify-between border-b border-[#D9C3A3]/70 pb-3">
                 <span className="tabular-nums-strict font-mono text-[10.5px] tracking-[0.18em] text-[#7D6347]">
@@ -187,7 +184,8 @@ export default function ScrapbookLetter({ onUnlockBooking }) {
               </footer>
             </motion.article>
           )}
-        </AnimatePresence>
+          </AnimatePresence>
+        </div>
       </div>
     </motion.div>
   );
