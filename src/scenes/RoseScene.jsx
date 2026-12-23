@@ -77,7 +77,7 @@ export default function RoseScene({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-0 z-20 h-full w-full overflow-hidden bg-[#060718]"
+      className="fixed inset-0 z-20 h-full w-full overflow-hidden bg-[#020206]"
       aria-label="143-language glowing typography rose"
     >
       {/* Full-bleed 3D Typography-Petal Rose + Atmospheric Twilight Sky & Dense Foliage Particles */}
@@ -180,9 +180,7 @@ export default function RoseScene({
           )}
         </AnimatePresence>
 
-        <p
-          className="max-w-[calc(100vw-8rem)] rounded-full bg-[#070510]/65 px-3.5 py-1 font-sans text-[11px] tracking-[0.04em] text-ivory-warm/80 backdrop-blur-sm sm:max-w-none"
-        >
+        <p className="max-w-[calc(100vw-8rem)] rounded-full bg-[#070510]/65 px-3.5 py-1 font-sans text-[11px] tracking-[0.04em] text-ivory-warm/80 backdrop-blur-sm sm:max-w-none">
           <span className="sm:hidden">Drag to orbit {'\u00B7'} Pinch to zoom</span>
           <span className="hidden sm:inline">
             Drag to orbit {'\u00B7'} Scroll or pinch to zoom into 143 languages

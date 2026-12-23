@@ -70,16 +70,16 @@ const COSMIC_BG_FRAGMENT = /* glsl */ `
     vec2 p = vUv - 0.5;
     vec2 pa = vec2(p.x * max(uAspect, 0.85), p.y);
 
-    // Vertical midnight-to-twilight sky gradient (linear-calibrated for ACES Filmic)
-    vec3 zenithIndigo   = vec3(0.0022, 0.0026, 0.0098); // #060718
-    vec3 midViolet      = vec3(0.0068, 0.0038, 0.0205); // #100B24
-    vec3 horizonPlum    = vec3(0.0165, 0.0048, 0.0205); // #1F0E24
+    // True deep midnight-black cosmic night gradient (#020206 -> #05040D -> #0B0512 linear)
+    vec3 zenithIndigo   = vec3(0.0005, 0.0005, 0.0014); // #020206
+    vec3 midViolet      = vec3(0.0014, 0.0011, 0.0038); // #05040D
+    vec3 horizonPlum    = vec3(0.0033, 0.0013, 0.0060); // #0B0512
 
     float y = clamp(vUv.y, 0.0, 1.0);
-    vec3 sky = mix(horizonPlum, midViolet, smoothstep(0.0, 0.48, y));
-    sky = mix(sky, zenithIndigo, smoothstep(0.42, 0.98, y));
+    vec3 sky = mix(horizonPlum, midViolet, smoothstep(0.0, 0.45, y));
+    sky = mix(sky, zenithIndigo, smoothstep(0.40, 0.96, y));
 
-    // Painterly diagonal Milky Way stardust veil sweeping from lower-left to upper-right
+    // Subtle dark diagonal Milky Way stardust band (~60%+ darker than 9ae8a17 — zero bright purple wash!)
     float bandCoord = pa.x * 0.52 - pa.y * 0.85 + 0.04;
     float alongCoord = pa.x * 0.85 + pa.y * 0.52;
 
@@ -88,25 +88,25 @@ const COSMIC_BG_FRAGMENT = /* glsl */ `
     float nFine  = fbm(vec2(alongCoord * 5.2 - slowDrift * 0.8, bandCoord * 7.5 + 3.1));
     float rift   = fbm(vec2(alongCoord * 3.8 + 4.2, bandCoord * 6.0 - 1.5));
 
-    float bandEnv = exp(-pow((bandCoord + (nBroad - 0.5) * 0.24) * 3.1, 2.0));
-    float outerVeil = exp(-pow(bandCoord * 1.75, 2.0)) * 0.42;
+    float bandEnv = exp(-pow((bandCoord + (nBroad - 0.5) * 0.24) * 3.2, 2.0));
+    float outerVeil = exp(-pow(bandCoord * 1.85, 2.0)) * 0.34;
 
     // Subtle organic dark cosmic dust lane carved inside the Milky Way core
     float dustRift = smoothstep(0.36, 0.68, rift);
     float veilMask = clamp((bandEnv * (0.55 + 0.65 * nFine) + outerVeil * nBroad) * (0.72 + 0.28 * dustRift), 0.0, 1.0);
 
-    vec3 mwIndigoPlum = vec3(0.0065, 0.0027, 0.0153); // #130921 linear (deeper)
-    vec3 mwVioletRose = vec3(0.0123, 0.0033, 0.0176); // #1D0B24 linear (deeper)
-    vec3 mwDustyRose  = vec3(0.0194, 0.0060, 0.0242); // #26122B linear (deeper)
+    vec3 mwIndigoPlum = vec3(0.0052, 0.0024, 0.0110); // #11091C linear
+    vec3 mwVioletRose = vec3(0.0094, 0.0028, 0.0124); // #190A1E linear
+    vec3 mwDustyRose  = vec3(0.0146, 0.0048, 0.0188); // #211026 linear
 
     vec3 mwCol = mix(mwIndigoPlum, mwVioletRose, smoothstep(0.28, 0.74, nBroad));
     mwCol = mix(mwCol, mwDustyRose, smoothstep(0.45, 0.85, nFine) * smoothstep(0.15, 0.85, 1.0 - y));
 
-    // Faint warm horizon twilight glow hugging only the bottom 20% edge
-    float horizonGlow = exp(-pow(y * 4.4, 2.0)) * (0.35 + 0.25 * nBroad);
-    vec3 horizonTint = vec3(0.032, 0.009, 0.026);
+    // Whisper-subtle dark plum horizon tint near bottom edge
+    float horizonGlow = exp(-pow(y * 4.8, 2.0)) * (0.30 + 0.22 * nBroad);
+    vec3 horizonTint = vec3(0.0095, 0.0026, 0.0085);
 
-    vec3 col = sky + mwCol * veilMask * 0.42 + horizonTint * horizonGlow * 0.30;
+    vec3 col = sky + mwCol * veilMask * 0.34 + horizonTint * horizonGlow * 0.14;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -352,25 +352,26 @@ const EMERALD_PARTICLE_FRAGMENT = /* glsl */ `
   void main() {
     float d = length((gl_PointCoord - 0.5) * 2.0);
     if (d > 1.0) discard;
-    // Solid soft disc (normal blending) so overlapping particles stay SATURATED green, never clip to white
-    float dotGlow = (1.0 - smoothstep(0.50, 1.0, d));
+    // Soft luminous emerald disc under NormalBlending so overlapping foliage stays richly saturated green (never icy white!)
+    float dotGlow = 1.0 - smoothstep(0.44, 1.0, d);
 
-    // Rich botanical emerald palette (linear): #045D35 / #08874D -> #00C46A / #19E682 -> #52FFAD veins
-    vec3 deepForest = vec3(0.0012, 0.109, 0.036); // #045D35
-    vec3 emeraldBase = vec3(0.0024, 0.242, 0.074); // #08874D
-    vec3 jade = vec3(0.0, 0.552, 0.144);           // #00C46A
-    vec3 jadeBright = vec3(0.010, 0.791, 0.223);   // #19E682
-    vec3 mintVein = vec3(0.084, 1.0, 0.418);       // #52FFAD
+    // Deeply saturated botanical emerald palette (#045E36 -> #00B862 -> #1CE885 -> #5EFFB3 veins)
+    vec3 forestEmerald = vec3(0.0012, 0.111, 0.037); // #045E36 linear
+    vec3 richJade      = vec3(0.0000, 0.482, 0.123); // #00B862 linear
+    vec3 vividEmerald  = vec3(0.0115, 0.810, 0.233); // #1CE885 linear
+    vec3 mintVein      = vec3(0.0880, 1.000, 0.435); // #5EFFB3 linear vein highlights
 
-    vec3 col = mix(deepForest, emeraldBase, smoothstep(0.30, 0.55, vEdge));
-    col = mix(col, jade, smoothstep(0.50, 0.72, vEdge));
-    col = mix(col, jadeBright, smoothstep(0.72, 0.90, vEdge));
-    col = mix(col, mintVein, smoothstep(0.90, 1.0, vEdge) * 0.85);
-    col = clamp(col, 0.0, 1.0);
+    vec3 col = mix(forestEmerald, richJade, smoothstep(0.28, 0.62, vEdge));
+    col = mix(col, vividEmerald, smoothstep(0.60, 0.88, vEdge));
+    col = mix(col, mintVein, smoothstep(0.88, 1.0, vEdge) * 0.86);
 
-    float alpha = dotGlow * mix(0.50, 0.90, vEdge) * vTwinkle * (0.46 + 0.54 * vCoalesce);
+    // Subtle green-only bloom push along sharpest veins/borders while keeping R low so it NEVER turns white
+    float veinBoost = mix(1.0, 1.24, smoothstep(0.86, 1.0, vEdge));
+    vec3 outCol = vec3(col.r, col.g * veinBoost, col.b * mix(1.0, 1.08, smoothstep(0.86, 1.0, vEdge)));
+
+    float alpha = dotGlow * mix(0.52, 0.90, vEdge) * vTwinkle * (0.46 + 0.54 * vCoalesce);
     if (alpha < 0.004) discard;
-    gl_FragColor = vec4(col, alpha);
+    gl_FragColor = vec4(outCol, alpha);
   }
 `;
 
@@ -424,9 +425,9 @@ const LEAF_AURA_FRAGMENT = /* glsl */ `
     if (d > 1.0) discard;
     float bokeh = exp(-d * d * 4.4) * (1.0 - smoothstep(0.66, 1.0, d));
 
-    vec3 emeraldJade = vec3(0.008, 0.670, 0.195); // #16D67E
-    vec3 champagne   = vec3(0.888, 0.624, 0.352); // #F2CFA0
-    vec3 col = mix(emeraldJade, champagne, smoothstep(0.6, 0.9, vTone));
+    vec3 emeraldJade = vec3(0.006, 0.640, 0.185); // rich emerald-jade aura (#16D67E)
+    vec3 champagne   = vec3(0.888, 0.624, 0.352); // subtle warm gold glint (#F2CFA0)
+    vec3 col = mix(emeraldJade, champagne, smoothstep(0.62, 0.92, vTone));
 
     float alpha = bokeh * vAlpha * 0.30;
     if (alpha < 0.004) discard;
@@ -602,10 +603,10 @@ const CORE_BLOCKER_FRAGMENT = /* glsl */ `
 
   void main() {
     if (uMeshReveal < 0.01) discard;
-    vec3 deepVelvet = vec3(0.0065, 0.0006, 0.0042); // #12030C linear
-    vec3 roseVortex = vec3(0.0320, 0.0022, 0.0145);
-    vec3 col = mix(deepVelvet, roseVortex, smoothstep(0.15, 0.95, vUv.y));
-    col += vec3(0.55, 0.09, 0.24) * uCoreGlow * 0.55;
+    vec3 deepRuby = vec3(0.020, 0.0004, 0.0025); // #2B0410 linear
+    vec3 rubyCore = vec3(0.088, 0.0012, 0.0095); // #5E0B22 shadow blend
+    vec3 col = mix(deepRuby, rubyCore, smoothstep(0.15, 0.95, vUv.y));
+    col += vec3(0.68, 0.06, 0.16) * uCoreGlow * 0.55;
     gl_FragColor = vec4(col, clamp(uMeshReveal, 0.0, 1.0));
   }
 `;
@@ -623,15 +624,12 @@ const TYPO_PETAL_VERTEX = /* glsl */ `
   uniform float uTier;
   uniform float uPetalSeed;
 
-  attribute vec2 arcUv;
-  varying vec2 vArcUv;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
 
   void main() {
     vUv = uv;
-    vArcUv = arcUv;
     vec3 pos = position;
     vec3 norm = normal;
 
@@ -668,11 +666,9 @@ const TYPO_PETAL_FRAGMENT = /* glsl */ `
   uniform float uTier;
   uniform float uMeshReveal;
   uniform float uZoomClarity; // 0.0 = far velvet bloom -> 1.0 = razor-sharp macro zoom
-  uniform float uTextGain;
   uniform float uTime;
   uniform float uCoreGlow;
 
-  varying vec2 vArcUv;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
@@ -684,85 +680,67 @@ const TYPO_PETAL_FRAGMENT = /* glsl */ `
     if (!gl_FrontFacing) N = -N;
     vec3 V = normalize(cameraPosition - vWorldPos);
 
-    // 1. Rich dark-velvet crimson-rose base (#12030C deep vortex -> velvety rose crown)
-    vec3 deepVortex   = vec3(0.0058, 0.0005, 0.0036); // #12030C linear
-    vec3 velvetCrimson = vec3(0.0520, 0.0035, 0.0200); // richer dark crimson velvet for far readability
-    vec3 macroVelvet  = vec3(0.0190, 0.0014, 0.0095); // deep contrast dark velvet on macro zoom
-    vec3 rosyRimTint  = vec3(0.6200, 0.0480, 0.1750);
+    // 1. Rich velvety crimson-red rose lighting (true ruby-crimson, NEVER hot-pink/magenta or dull flat dark!)
+    vec3 rubyDeep      = vec3(0.020, 0.0004, 0.0025); // #2B0410 deep velvet ruby shadow core
+    vec3 rubyMid       = vec3(0.111, 0.0014, 0.0120); // #5E0B22 velvet ruby body
+    vec3 crimsonBody   = vec3(0.398, 0.0044, 0.0360); // #A81438 rich luminous crimson-red
+    vec3 crimsonLit    = vec3(0.665, 0.0120, 0.0740); // #D4224E glowing sunlit crimson-red crown
+    vec3 roseRedRim    = vec3(1.000, 0.1060, 0.2040); // #FF5C7C warm rose-red Fresnel rim highlight
 
     float topGrad = smoothstep(0.08, 0.96, vUv.y);
     float sideEdge = abs(vUv.x * 2.0 - 1.0);
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    float facing = abs(dot(N, V));
+    float fresnel = pow(1.0 - facing, 3.4);
 
-    // Subtle soft shading from inner core outward so inner vortex stays rich deep velvet (#12030C)
-    float coreDepthShade = mix(0.62, 1.0, smoothstep(0.0, 0.24, uTier));
-    vec3 bodyCol = mix(velvetCrimson, macroVelvet, uZoomClarity);
+    // Rich 3D velvet lighting: deeper ruby shadow in inner core & lower petal roots, glowing crimson-red on cupped lips
+    float coreDepthShade = mix(0.56, 1.0, smoothstep(0.0, 0.30, uTier));
+    vec3 keyDir = normalize(vec3(0.26, 0.86, 0.44));
+    vec3 fillDir = normalize(vec3(-0.45, 0.55, 0.70));
+    float keyDiff = max(dot(N, keyDir), 0.0);
+    float fillDiff = max(dot(N, fillDir), 0.0);
+    float velvetLight = 0.36 + 0.52 * keyDiff + 0.18 * fillDiff;
 
-    // Gentle overhead velvet lighting across curved petals (sculpted 3D depth without harsh stripes)
-    vec3 keyDir = normalize(vec3(0.25, 0.88, 0.42));
-    float diff = 0.55 + 0.45 * max(dot(N, keyDir), 0.0);
+    vec3 farBody = mix(rubyMid, mix(crimsonBody, crimsonLit, smoothstep(0.35, 0.92, topGrad)), smoothstep(0.15, 0.82, topGrad));
+    // Gently deepen crimson-ruby on close macro zoom so crisp blush-white calligraphy pops with luxury contrast
+    vec3 macroBody = mix(rubyDeep, mix(rubyMid, crimsonBody * 0.72, topGrad), smoothstep(0.10, 0.90, topGrad));
+    vec3 bodyCol = mix(farBody, macroBody, uZoomClarity * 0.72) * velvetLight * coreDepthShade;
 
-    float softLipWarmth = smoothstep(0.76, 1.0, vUv.y) * 0.28 + smoothstep(0.86, 1.0, sideEdge) * topGrad * 0.14;
-    vec3 petalBase = mix(deepVortex, bodyCol * diff, topGrad) * coreDepthShade;
+    vec3 petalBase = mix(rubyDeep * 0.75, bodyCol, smoothstep(0.04, 0.52, vUv.y));
+
+    // Restrained warm rose-red Fresnel rim highlight along petal edges (#FF5C7C — velvety, zero plastic washout)
+    float edgeHighlight = smoothstep(0.76, 1.0, vUv.y) * 0.32 + smoothstep(0.84, 1.0, sideEdge) * topGrad * 0.16;
     petalBase = mix(
       petalBase,
-      rosyRimTint * coreDepthShade,
-      clamp(softLipWarmth * mix(0.46, 0.28, uZoomClarity) + fresnel * mix(0.20, 0.10, uZoomClarity) * topGrad, 0.0, 0.40)
+      mix(crimsonLit, roseRedRim, 0.42) * coreDepthShade,
+      clamp(edgeHighlight * mix(0.45, 0.24, uZoomClarity), 0.0, 0.38)
     );
 
-    // Cupped upper lips glow crimson-rose (#8E1A42 -> #C9366B)
-    vec3 lipDeep = vec3(0.150, 0.0060, 0.0320);
-    vec3 lipBright = vec3(0.330, 0.0200, 0.0850);
-    float lipZone = smoothstep(0.74, 0.99, vUv.y);
-    vec3 lipCol = mix(lipDeep, lipBright, smoothstep(0.80, 1.0, vUv.y));
-    petalBase = mix(petalBase, lipCol * coreDepthShade, lipZone * mix(0.42, 0.26, uZoomClarity));
-
-    // Basal ambient occlusion: petal roots fall to wine-black (#080106) for strong tier separation
-    float aoRoot = smoothstep(0.0, 0.48, vUv.y);
-    vec3 wineBlack = vec3(0.0024, 0.0003, 0.0018);
-    petalBase = mix(wineBlack, petalBase, mix(0.18, 1.0, aoRoot));
-
     // 2. Concave-bowl upright UV mapping (both outer convex AND inner concave bowl read right-side-up!)
-    // Arc-length UVs keep glyphs unstretched along curved petals
-    vec2 textUv = gl_FrontFacing ? vArcUv : vec2(vArcUv.x, 1.0 - vArcUv.y);
+    vec2 textUv = gl_FrontFacing ? vUv : vec2(vUv.x, 1.0 - vUv.y);
     vec4 textSample = texture2D(uTextMap, textUv);
 
-    // Grazing-angle anti-blur: side-facing petal text dissolves into velvet
-    float facing = abs(dot(normalize(vNormalW), V));
-    float grazeFade = smoothstep(0.08, 0.38, facing);
+    // Subtle grazing-angle fade on text alpha ONLY to prevent edge-on pixel aliasing without dulling red petals
+    float grazeFade = smoothstep(0.12, 0.42, facing);
+    float textMask = textSample.a * grazeFade;
 
-    // Safe margins: fade text before the true petal rim + elliptical feather on the text field
-    float rimFeather = smoothstep(0.02, 0.12, vUv.x) * (1.0 - smoothstep(0.88, 0.98, vUv.x))
-                     * smoothstep(0.03, 0.12, vUv.y) * (1.0 - smoothstep(0.90, 0.995, vUv.y));
-    vec2 ep = (vArcUv - 0.5) * 2.0;
-    float superE = pow(pow(abs(ep.x), 3.0) + pow(abs(ep.y), 3.0), 1.0 / 3.0);
-    float ellFeather = 1.0 - smoothstep(0.90, 1.04, superE);
+    // Crisp blush-white calligraphy (#FFF0F5) readable during both bloom and macro zoom
+    vec3 blushWhite  = vec3(1.00, 0.875, 0.916); // #FFF0F5 linear
+    vec3 softBlush   = vec3(1.00, 0.680, 0.780);
 
-    float textMask = textSample.a * grazeFade * rimFeather * ellFeather * uTextGain;
+    float subtleShimmer = 0.94 + 0.06 * sin(vUv.x * 16.0 + vUv.y * 14.0 + uTime * 1.5);
+    vec3 closeTextGlow = mix(blushWhite, textSample.rgb * 1.08, 0.35) * subtleShimmer;
+    vec3 farTextGlow   = mix(softBlush, blushWhite, 0.48 + 0.35 * topGrad) * subtleShimmer * 0.90;
 
-    // Distance-adaptive text luminance & tint:
-    // Far view (uZoomClarity = 0): soft rose-gold starlight dust woven into crimson velvet (no stark white stripes)
-    // Macro zoom (uZoomClarity = 1): crisp bright blush-white & sakura calligraphy
-    vec3 farStarDust = vec3(0.76, 0.22, 0.42);
-    vec3 sakuraText  = vec3(0.98, 0.34, 0.58);
-    vec3 blushText   = vec3(1.00, 0.90, 0.95);
+    vec3 textCol = mix(farTextGlow, closeTextGlow, uZoomClarity) * mix(0.82, 1.0, coreDepthShade);
+    float textBlend = clamp(textMask * mix(0.68, 1.12, uZoomClarity), 0.0, 1.0);
 
-    float subtleShimmer = 0.92 + 0.08 * sin(vUv.x * 16.0 + vUv.y * 14.0 + uTime * 1.5);
-    vec3 closeTextTint = mix(sakuraText, blushText, 0.38 + 0.46 * topGrad);
-    vec3 closeTextGlow = mix(closeTextTint, textSample.rgb * 1.12, 0.65);
-
-    vec3 farTextGlow = mix(farStarDust, textSample.rgb * 0.72, 0.42) * (0.72 + 0.22 * topGrad);
-
-    vec3 textCol = mix(farTextGlow, closeTextGlow, uZoomClarity) * subtleShimmer * mix(0.78, 1.0, coreDepthShade);
-    float textBlend = clamp(textMask * mix(0.56, 1.14, uZoomClarity), 0.0, 1.0);
-
-    // Gentle deep velvet inner rose ember (warms during Step Inside dive)
+    // Gentle deep ruby inner rose ember (warms during Step Inside dive)
     float coreProx = exp(-length(vWorldPos - vec3(0.0, 0.62, 0.0)) * 2.8);
-    vec3 innerEmber = vec3(0.76, 0.14, 0.34) * coreProx * (0.05 + uCoreGlow * 0.74);
+    vec3 innerEmber = vec3(0.82, 0.10, 0.22) * coreProx * (0.04 + uCoreGlow * 0.74);
 
-    vec3 velvetSheen = rosyRimTint * fresnel * mix(0.15, 0.08, uZoomClarity) * coreDepthShade;
+    vec3 velvetRimGlow = roseRedRim * fresnel * mix(0.28, 0.14, uZoomClarity) * topGrad * coreDepthShade;
 
-    vec3 finalCol = mix(petalBase, textCol * mix(0.45, 1.0, aoRoot), textBlend) + velvetSheen * aoRoot + innerEmber;
+    vec3 finalCol = mix(petalBase, textCol, textBlend) + velvetRimGlow + innerEmber;
 
     float alpha = clamp(uMeshReveal, 0.0, 1.0);
     if (alpha < 0.01) discard;
@@ -778,11 +756,7 @@ function evalPetalSurfacePoint(uNorm, v, tierFrac, widthScale, heightScale, cupS
   const u = uNorm * 2.0 - 1.0;
 
   // Rounded lush obovate rose petal crown (softly rounded top even on inner vortex petals)
-  // Broad rounded-lip profile: smooth rise from base, full body, then a soft elliptical crown (no sharp tips)
-  const riseProfile = Math.pow(Math.sin(Math.min(1, v / 0.5) * Math.PI * 0.5), 0.72);
-  const lipT = THREE.MathUtils.clamp((v - 0.7) / 0.3, 0, 1);
-  const lipProfile = Math.sqrt(Math.max(0.0036, 1.0 - lipT * lipT));
-  const baseTaper = riseProfile * lipProfile;
+  const baseTaper = Math.pow(Math.sin(Math.pow(v, 0.58) * Math.PI * 0.96), 0.66);
   const upperFull = 0.26 + 0.78 * THREE.MathUtils.smoothstep(v, 0.0, 0.54);
   const halfWidth = widthScale * baseTaper * upperFull;
 
@@ -804,8 +778,8 @@ function evalPetalSurfacePoint(uNorm, v, tierFrac, widthScale, heightScale, cupS
 }
 
 function createTypographyPetalGeometry(tierFrac, widthScale, heightScale, cupSpan) {
-  const segU = 36;
-  const segV = 28;
+  const segU = 22;
+  const segV = 24;
   const positions = [];
   const uvs = [];
   const indices = [];
@@ -839,37 +813,9 @@ function createTypographyPetalGeometry(tierFrac, widthScale, heightScale, cupSpa
     }
   }
 
-  // Arc-length UVs for the typography texture (centerline arc for V, signed row arc for U)
-  const distAt = (ia, ib) => {
-    const dx = positions[ia * 3] - positions[ib * 3];
-    const dy = positions[ia * 3 + 1] - positions[ib * 3 + 1];
-    const dz = positions[ia * 3 + 2] - positions[ib * 3 + 2];
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
-  };
-  const cu = Math.floor(segU / 2);
-  const centerArc = new Array(segV + 1).fill(0);
-  for (let iv = 1; iv <= segV; iv += 1) {
-    centerArc[iv] = centerArc[iv - 1] + distAt(iv * stride + cu, (iv - 1) * stride + cu);
-  }
-  const arcLen = Math.max(centerArc[segV], 0.001);
-  const arcUvs = [];
-  for (let iv = 0; iv <= segV; iv += 1) {
-    const rowS = new Array(segU + 1).fill(0);
-    for (let iu = cu + 1; iu <= segU; iu += 1) {
-      rowS[iu] = rowS[iu - 1] + distAt(iv * stride + iu, iv * stride + iu - 1);
-    }
-    for (let iu = cu - 1; iu >= 0; iu -= 1) {
-      rowS[iu] = rowS[iu + 1] - distAt(iv * stride + iu, iv * stride + iu + 1);
-    }
-    for (let iu = 0; iu <= segU; iu += 1) {
-      arcUvs.push(0.5 + rowS[iu] / (1.22 * arcLen), centerArc[iv] / arcLen);
-    }
-  }
-
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setAttribute('arcUv', new THREE.Float32BufferAttribute(arcUvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -908,20 +854,18 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
   ctx.scale(aspectComp, 1.0);
 
   const rowCount = 15;
-  const padTop = Math.round(size * 0.11); // 11% safe top/bottom margin
+  const padTop = 74;
   const rowStep = (size - padTop * 2) / (rowCount - 1);
-  const xMin = virtualW * 0.11; // 11% safe left/right margin
-  const xMax = virtualW * 0.89;
   let bucketCursor = 0;
 
   for (let row = 0; row < rowCount; row += 1) {
     const y = padTop + row * rowStep;
     const isCentralBand = row >= 2 && row <= 12;
 
-    let x = xMin + ((row * 163 + variantIdx * 239) % 140);
+    let x = 28 - ((row * 163 + variantIdx * 239) % 140);
     let slotIdx = 0;
 
-    while (x < xMax) {
+    while (x < virtualW - 20) {
       let item;
       let isHeroSpotlight = false;
 
@@ -966,7 +910,6 @@ function createPetalTypographyTexture(variantIdx, maxAniso) {
       ctx.font = fontSpec;
       const metrics = ctx.measureText(item.phrase);
       const wordW = Math.max(100, metrics.width);
-      if (x + wordW > xMax) break; // never slice a phrase at the margin
 
       if (isHeroSpotlight) {
         ctx.fillStyle = '#FFF4FA';
@@ -1257,8 +1200,8 @@ function buildLeafAuraGeometry(stemCurve, count = 2650) {
 
     seeds[i] = rand();
     sizes[i] = 1.25 + Math.pow(rand(), 1.5) * 2.85;
-    // 55% emerald-mint fairy dust, 45% warm champagne-gold glints
-    tones[i] = rand() < 0.16 ? 0.85 + rand() * 0.15 : rand() * 0.35;
+    // 82% rich emerald-jade fairy dust, 18% subtle champagne-gold glints
+    tones[i] = rand() < 0.18 ? 0.85 + rand() * 0.15 : rand() * 0.35;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -1678,7 +1621,7 @@ export default function RoseCanvas({
     const calcPortraitScale = (a) => (a < 0.85 ? 1.24 : 1.0);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#060718');
+    scene.background = new THREE.Color('#020206');
 
     const camera = new THREE.PerspectiveCamera(40, aspect, 0.06, 85);
 
@@ -1801,7 +1744,7 @@ export default function RoseCanvas({
 
     const stemCurve = createRoseStemCurve();
 
-    // 18,400+ heavy luminous emerald foliage particles
+    // 18,400+ heavy luminous emerald foliage particles (NormalBlending keeps rich botanical green, zero white washout)
     const emeraldGeo = buildEmeraldStemAndLeavesGeometry(stemCurve);
     const emeraldMat = new THREE.ShaderMaterial({
       vertexShader: EMERALD_PARTICLE_VERTEX,
@@ -1960,7 +1903,6 @@ export default function RoseCanvas({
           uBloom: { value: 0 },
           uMeshReveal: { value: 0 },
           uZoomClarity: { value: 0 },
-          uTextGain: { value: tierIdx <= 1 ? 0.55 * (0.86 + 0.28 * ((i * 0.61) % 1)) : 1.0 },
           uTier: { value: f },
           uPetalSeed: { value: (i * 0.37) % 1.0 },
           uCoreGlow: { value: 0 },
