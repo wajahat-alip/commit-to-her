@@ -181,8 +181,7 @@ export default function RoseScene({
         </AnimatePresence>
 
         <p
-          className="pl-12 pr-4 font-sans text-[11px] tracking-[0.04em] text-ivory-warm/75 sm:px-0"
-          style={{ textShadow: '0 1px 10px rgba(4, 2, 8, 0.96)' }}
+          className="max-w-[calc(100vw-8rem)] rounded-full bg-[#070510]/65 px-3.5 py-1 font-sans text-[11px] tracking-[0.04em] text-ivory-warm/80 backdrop-blur-sm sm:max-w-none"
         >
           <span className="sm:hidden">Drag to orbit {'\u00B7'} Pinch to zoom</span>
           <span className="hidden sm:inline">
@@ -195,7 +194,7 @@ export default function RoseScene({
       <motion.div
         animate={{ opacity: isDiving ? 0 : 1 }}
         transition={{ duration: 0.35 }}
-        className="fixed bottom-7 left-6 z-40"
+        className="fixed bottom-6 left-5 z-40"
       >
         <button
           type="button"
