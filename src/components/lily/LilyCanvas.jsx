@@ -30,7 +30,7 @@ let cachedGeometry = null;
  *   2.00 = Gossamer connecting lines (CONN)
  */
 function getOrBuildLilyGeometry(isCompactDevice) {
-  const tierKey = isCompactDevice ? 'compact-v3' : 'full-v3';
+  const tierKey = isCompactDevice ? 'compact-v4' : 'full-v4';
   if (cachedGeometry && cachedGeometry.tierKey === tierKey) {
     return cachedGeometry;
   }
@@ -235,9 +235,9 @@ function getOrBuildLilyGeometry(isCompactDevice) {
       if (mode === 'leaf') {
         meta = [u, av < 0.06 ? 1.0 : 0.0, sh];
       } else if (mode === 'wilt') {
-        meta = [u, av, sh + (spotHit ? 10.0 : 0.0)];
+        meta = [u, av, sh * (spotHit ? 0.52 : 1.0)];
       } else {
-        meta = [u, av, sh * (front ? 1.0 : 0.86) + (spotHit ? 10.0 : 0.0)];
+        meta = [u, av, sh * (spotHit ? 0.36 : 1.0) * (front ? 1.0 : 0.86)];
       }
 
       put(PTS, W, c, meta, rand(), 0, ptsZone);
@@ -343,7 +343,7 @@ function getOrBuildLilyGeometry(isCompactDevice) {
   const leafN = isCompactDevice ? 4600 : 6200;
   const budN = isCompactDevice ? 6200 : 8200;
   const stemN = isCompactDevice ? 3000 : 4000;
-  const connTarget = isCompactDevice ? 1300 : 1900;
+  const connTarget = isCompactDevice ? 1500 : 2100;
 
   const addLily = (center, axis, L, opts = {}) => {
     const fr = frame(center, axis);
@@ -454,7 +454,7 @@ function getOrBuildLilyGeometry(isCompactDevice) {
   addLily(wilt.c, wilt.a, wilt.L, { wilt: true, n: wiltN });
   for (const f of F) addLily(f.c, f.a, f.L);
 
-  // Delicate, local edge-fading gossamer threads (skip wide cross-gap bridges between separate flowers)
+  // Strictly horizontal, airy edge-fading gossamer silk lines
   const bins = new Map();
   const bh = 0.022;
   surfSamples.forEach((p, i) => {
@@ -464,27 +464,27 @@ function getOrBuildLilyGeometry(isCompactDevice) {
   });
   let made = 0;
   let guard = 0;
-  while (made < connTarget && guard < 500000) {
+  while (made < connTarget && guard < 350000) {
     guard += 1;
     const a = surfSamples[(rand() * surfSamples.length) | 0];
     const row = bins.get(Math.floor(a[1] / bh) + ((rand() * 3) | 0) - 1);
     if (!row) continue;
     const b = surfSamples[row[(rand() * row.length) | 0]];
     const dx = Math.abs(a[0] - b[0]);
-    if (dx < 0.14 || dx > 0.75) continue;
+    if (dx < 0.14 || dx > 0.72) continue;
     if (Math.abs(a[1] - b[1]) > 0.036) continue;
-    if (Math.abs(a[2] - b[2]) > 0.6) continue;
+    if (Math.abs(a[2] - b[2]) > 0.42) continue;
 
-    const z = Math.min(a[2], b[2]) - rnd(0.03, 0.14);
+    const yHoriz = 0.5 * (a[1] + b[1]);
+    const z = Math.min(a[2], b[2]) - rnd(0.04, 0.16);
     const midX = 0.5 * (a[0] + b[0]);
-    const midY = 0.5 * (a[1] + b[1]);
-    const midRad = Math.hypot((midX - 0.02) * 0.92, (midY + 0.15) * 0.48);
-    const g = rnd(0.62, 1.0);
+    const midRad = Math.hypot((midX - 0.02) * 0.92, (yHoriz + 0.15) * 0.48);
+    const g = rnd(0.60, 1.0);
     const col = [g, g * 0.95, g * 0.93];
     const seedA = rand();
     const seedB = rand();
-    put(CONN, [a[0], a[1], z], col, [-1.0, midRad, g], seedA, 0, 2.0);
-    put(CONN, [b[0], b[1], z], col, [1.0, midRad, g], seedB, 0, 2.0);
+    put(CONN, [a[0], yHoriz, z], col, [-1.0, midRad, g], seedA, 0, 2.0);
+    put(CONN, [b[0], yHoriz, z], col, [1.0, midRad, g], seedB, 0, 2.0);
     made += 1;
   }
 
@@ -501,19 +501,21 @@ function getOrBuildLilyGeometry(isCompactDevice) {
     starArr[idx + 5] = rand() < 0.7 ? rnd(0.68, 1.0) : rnd(0.0, 0.25);
   }
 
-  const fallCount = 70;
+  // 72 tiny slow-falling silver-lavender motes descending gently from wilted petals ('friends')
+  const fallCount = 72;
   const fallArr = new Float32Array(fallCount * 6);
   for (let i = 0; i < fallCount; i += 1) {
     const idx = i * 6;
-    fallArr[idx] = rnd(-3.8, 3.8);
-    fallArr[idx + 3] = rnd(1.4, 3.0);
+    fallArr[idx] = rnd(-1.15, 1.15);
+    fallArr[idx + 1] = rnd(-0.15, 0.95);
+    fallArr[idx + 2] = rnd(-0.2, 0.3);
+    fallArr[idx + 3] = rnd(1.3, 2.6);
     fallArr[idx + 4] = rnd(0, TAU);
+    fallArr[idx + 5] = rnd(0.0, 1.0);
   }
 
   cachedGeometry = {
     tierKey,
-    fallArr,
-    fallCount,
     ptsArr: new Float32Array(PTS),
     ptsCount: PTS.length / 12,
     hairArr: new Float32Array(HAIR),
@@ -522,6 +524,8 @@ function getOrBuildLilyGeometry(isCompactDevice) {
     connCount: CONN.length / 12,
     starArr,
     starCount,
+    fallArr,
+    fallCount,
   };
   return cachedGeometry;
 }
@@ -592,15 +596,18 @@ void main() {
       vGoldMix = 0.0;
       return;
     }
-    float cyc = fract(uT * (0.05 + 0.025 * aStarMeta.x) + ph * 0.159);
-    float nx = uShiftX + aStarPos.x * 0.085 + sin(uT * 0.3 + ph * 2.0) * 0.02;
-    float ny = 0.45 + uShiftY - cyc * 1.1;
-    gl_Position = vec4(nx, ny, 0.0, 1.0);
-    gl_PointSize = aStarMeta.x * uDpr * 0.95;
-    vAlpha = uWilt * 0.55 * sin(cyc * 3.14159);
-    vGoldMix = 0.0;
+    float speed = 0.045 + 0.018 * aStarMeta.x;
+    float cyc = fract(uT * speed + ph * 0.159155);
+    float driftX = sin(uT * 0.35 + ph * 2.1) * 0.025;
+    float ndcX = uShiftX + (aStarPos.x * 0.24) / max(uAsp * 0.58, 0.65) + driftX;
+    float ndcY = uShiftY + aStarPos.y * 0.45 + 0.28 - cyc * 1.15;
+    gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+    gl_PointSize = aStarMeta.x * uDpr * (0.85 + 0.2 * sin(uT * 1.4 + ph));
+    vAlpha = uWilt * 0.52 * sin(cyc * 3.14159265);
+    vGoldMix = aStarMeta.z;
     return;
   }
+
   vec3 p = aStarPos;
   p.x += sin(uT * 0.14 + ph) * 0.08 + uParallaxX * (0.28 + 0.08 * p.z);
   p.y += cos(uT * 0.11 + ph * 1.3) * 0.07 + uParallaxY * (0.22 + 0.06 * p.z);
@@ -629,11 +636,13 @@ void main() {
   if (r2 > 0.25) discard;
   float falloff = exp(-r2 * 15.0) * (1.0 - smoothstep(0.16, 0.25, r2));
 
-  // Soft ivory #FAF2E6 mixed with champagne-gold #F2CFA0
+  // Soft ivory #FAF2E6 mixed with champagne-gold #F2CFA0 (or pale silver-lavender for falling wilt motes)
   vec3 ivory = vec3(0.980, 0.949, 0.902);
   vec3 gold = vec3(0.949, 0.812, 0.627);
   vec3 col = mix(ivory, gold, vGoldMix);
-  if (vFall > 0.5) col = vec3(0.86, 0.84, 1.0);
+  if (vFall > 0.5) {
+    col = mix(vec3(0.84, 0.82, 1.00), vec3(0.95, 0.93, 1.00), vGoldMix);
+  }
 
   gl_FragColor = vec4(col, vAlpha * falloff);
 }
@@ -680,26 +689,69 @@ void main() {
   float zone = aSFZ.z;
 
   vec3 p = aPos;
-  p += 0.042 * flow(p, uT);                                                                // slow breathing wobble
-  p += 0.011 * flow(p * 3.7 + 4.0, uT * 1.9);                                              // surface ripple
-  p += 0.0032 * vec3(sin(uT * 2.3 + s * 90.0), cos(uT * 2.9 + s * 70.0), sin(uT * 1.7 + s * 50.0)); // grain shimmer
+  if (zone > 1.5) {
+    // Strictly horizontal silk lines: uniform Y/Z breathing so left/right endpoints never tilt diagonally
+    vec3 fHoriz = flow(vec3(0.0, aPos.y, aPos.z), uT);
+    p.x += 0.032 * fHoriz.x;
+    p.y += 0.032 * fHoriz.y;
+    p.z += 0.032 * fHoriz.z;
+    if (uWilt > 0.001) {
+      float dyH = max(0.0, p.y + 2.40);
+      float hH = clamp(dyH / 3.90, 0.0, 1.0);
+      float qH = hH * hH;
+      float pitchH = uWilt * qH * 0.34;
+      float cpH = cos(pitchH);
+      float spH = sin(pitchH);
+      float dzH = p.z + 0.35;
+      p.y = -2.40 + (dyH * cpH - dzH * spH) - uWilt * qH * 0.40;
+      p.z = -0.35 + (dyH * spH + dzH * cpH);
+    }
+  } else {
+    p += 0.042 * flow(p, uT);                                                                // slow breathing wobble
+    p += 0.011 * flow(p * 3.7 + 4.0, uT * 1.9);                                              // surface ripple
+    p += 0.0032 * vec3(sin(uT * 2.3 + s * 90.0), cos(uT * 2.9 + s * 70.0), sin(uT * 1.7 + s * 50.0)); // grain shimmer
 
-  // Poetic wilt: anchored roots, quadratic gravitational bow of upper stems and blossoms
-  float hh = clamp((aPos.y + 2.2) / 3.7, 0.0, 1.0);
-  float hb = hh * hh;
-  float wAng = uWilt * hb * 0.42;
-  float wc = cos(wAng);
-  float ws = sin(wAng);
-  vec2 wd = vec2(p.x - 0.12, p.y + 2.2);
-  p.x = 0.12 + wd.x * wc + wd.y * ws;
-  p.y = -2.2 + (-wd.x * ws + wd.y * wc);
-  p.y -= uWilt * hb * 0.32;
-  p.z += uWilt * hb * 0.12;
+    if (tip > 0.01) {
+      vec3 hv = aVec * uHair * (0.7 + 0.5 * sin(uT * 1.4 + s * 40.0));
+      hv += length(aVec) * 0.4 * vec3(sin(uT * 2.1 + s * 61.0), cos(uT * 1.7 + s * 47.0), sin(uT * 1.3 + s * 29.0));
+      p += tip * hv;
+    }
 
-  if (tip > 0.01) {
-    vec3 hv = aVec * uHair * (0.7 + 0.5 * sin(uT * 1.4 + s * 40.0));
-    hv += length(aVec) * 0.4 * vec3(sin(uT * 2.1 + s * 61.0), cos(uT * 1.7 + s * 47.0), sin(uT * 1.3 + s * 29.0));
-    p += tip * hv;
+    // True downward gravity wilt on 'friends' (ZERO sideways X lean!)
+    if (uWilt > 0.001) {
+      // 1. Gently curl outer petal tips inward toward each flower's heart and downward along -Y
+      if (zone < 0.5) {
+        vec3 fc0 = vec3(-0.52, 0.80, 0.0);
+        vec3 fc1 = vec3(0.52, 0.18, 0.28);
+        vec3 fc2 = vec3(-0.60, -0.85, 0.12);
+        vec3 fc = fc0;
+        float bestD = length(aPos - fc0);
+        float d1 = length(aPos - fc1);
+        if (d1 < bestD) { bestD = d1; fc = fc1; }
+        float d2 = length(aPos - fc2);
+        if (d2 < bestD) { bestD = d2; fc = fc2; }
+        float tipRad = clamp(bestD / 1.15, 0.0, 1.0);
+        float tipCurl = tipRad * tipRad;
+        if (zone < 0.3) {
+          p += (fc - aPos) * (0.20 * tipCurl * uWilt);
+          p.y -= 0.26 * tipCurl * uWilt;
+          p.z += 0.10 * tipCurl * uWilt;
+        } else {
+          p.y -= 0.14 * tipCurl * uWilt;
+        }
+      }
+
+      // 2. Bend upper stems & flower heads forward (+Z) and straight downward (-Y) anchored at roots
+      float dyRoot = max(0.0, p.y + 2.40);
+      float hNorm = clamp(dyRoot / 3.90, 0.0, 1.0);
+      float hQuad = hNorm * hNorm;
+      float pitch = uWilt * hQuad * 0.34;
+      float cp = cos(pitch);
+      float sp = sin(pitch);
+      float dzRoot = p.z + 0.35;
+      p.y = -2.40 + (dyRoot * cp - dzRoot * sp) - uWilt * hQuad * 0.40;
+      p.z = -0.35 + (dyRoot * sp + dzRoot * cp);
+    }
   }
 
   vec3 q = uR * p;
@@ -734,8 +786,7 @@ void main() {
     // Main lily petals PTS: aVec = (u, av, shadeWithSpots)
     float u = aVec.x;
     float av = aVec.y;
-    float spot = step(5.0, aVec.z);
-    float sh = aVec.z - spot * 10.0;
+    float sh = aVec.z;
 
     // Waiting: #5A183D -> #9E3268 -> #DC6E9E -> #F6C0D6 -> #FFF2F7
     vec3 wCore = mix(vec3(0.353, 0.094, 0.239), vec3(0.620, 0.196, 0.408), smoothstep(0.0, 0.34, u));
@@ -744,15 +795,13 @@ void main() {
     vec3 wPetal = mix(wCore, wMid, wMidMix);
     float wRim = max(smoothstep(0.72, 1.0, av), smoothstep(0.80, 1.0, u) * 0.82);
     wPetal = mix(wPetal, vec3(1.000, 0.949, 0.969), wRim);
-    waitingCol = clamp(wPetal * clamp(sh * mix(1.0, 0.5, spot) * 1.06, 0.22, 1.38), 0.0, 1.0);
+    waitingCol = clamp(wPetal * clamp(sh * 1.06, 0.22, 1.38), 0.0, 1.0);
 
     // Royal ('yes' / 'booking'): #680820 -> #B3123A -> #DF2450 -> #FF547E + liquid champagne-gold tips #FFE2B5 -> #FFF6E8
     vec3 rCore = mix(vec3(0.408, 0.031, 0.125), vec3(0.702, 0.071, 0.227), smoothstep(0.0, 0.34, u));
     vec3 rMid = mix(vec3(0.875, 0.141, 0.314), vec3(1.000, 0.329, 0.494), smoothstep(0.28, 0.86, max(u, av)));
     float rMidMix = max(smoothstep(0.20, 0.76, u), smoothstep(0.20, 0.76, av) * 0.85);
     vec3 rCrimson = mix(rCore, rMid, rMidMix) * clamp(sh * 1.12, 0.22, 1.42);
-    // Soft velvet wine-crimson freckles (#3B0414) instead of harsh black dots
-    rCrimson = mix(rCrimson, vec3(0.231, 0.016, 0.078) * clamp(sh * 1.25, 0.75, 1.45), spot * 0.80);
     float goldRim = max(smoothstep(0.82, 1.0, av), smoothstep(0.86, 1.0, u) * 0.88);
     vec3 goldTip = mix(vec3(1.000, 0.886, 0.710), vec3(1.000, 0.965, 0.910), smoothstep(0.88, 1.0, max(av, u)));
     royalCol = mix(rCrimson, goldTip * clamp(sh * 0.55 + 0.62, 0.72, 1.25), goldRim * 0.88);
@@ -762,8 +811,8 @@ void main() {
     royalCol = clamp(royalCol, 0.0, 1.0);
   } else if (zone < 0.3) {
     // Main lily petal HAIR cilia
-    waitingCol = mix(vec3(0.965, 0.753, 0.839), vec3(1.000, 0.941, 0.969), tip);
-    royalCol = mix(vec3(1.000, 0.886, 0.710), vec3(1.000, 0.957, 0.902), tip);
+    waitingCol = mix(vec3(0.965, 0.753, 0.839), vec3(1.000, 0.949, 0.969), tip);
+    royalCol = mix(vec3(1.000, 0.886, 0.710), vec3(1.000, 0.965, 0.910), tip);
   } else if (zone < 0.5) {
     // Stamens / anthers / pistil PTS: aVec = (tAlong, kindFlag 0=fil 0.5=anther 1=pistil, sh)
     float tAlong = aVec.x;
@@ -792,8 +841,7 @@ void main() {
     if (zone < 0.62) {
       float u = aVec.x;
       float av = aVec.y;
-      float wSpot = step(5.0, aVec.z);
-      float sh = (aVec.z - wSpot * 10.0) * mix(1.0, 0.75, wSpot);
+      float sh = aVec.z;
 
       // Waiting: dusty rose-pearl #B86B8E -> #EBD0DC -> #FFF2F7 (zero muddy yellow)
       vec3 wWilt = mix(vec3(0.722, 0.420, 0.557), vec3(0.922, 0.816, 0.863), smoothstep(0.15, 0.85, max(av, u * 0.85)));
@@ -817,17 +865,17 @@ void main() {
       float isRib = aVec.y;
       float sh = aVec.z;
 
-      // Waiting: soft sage-emerald calyx -> dusty rose-pearl tip (zero muddy yellow)
-      vec3 wBud = mix(vec3(0.067, 0.420, 0.290), vec3(0.851, 0.655, 0.737), smoothstep(0.12, 0.76, sAlong));
+      // Waiting: luminous emerald calyx (#10A868 -> #38FFA8) -> dusty rose-pearl tip (zero muddy yellow)
+      vec3 wBud = mix(vec3(0.063, 0.659, 0.408), vec3(0.851, 0.655, 0.737), smoothstep(0.14, 0.76, sAlong));
       wBud = mix(wBud, vec3(0.922, 0.816, 0.863), smoothstep(0.68, 1.0, sAlong) * 0.65);
-      if (isRib > 0.5) wBud = mix(wBud, vec3(0.043, 0.310, 0.212), 0.48);
-      waitingCol = clamp(wBud * clamp(sh * 1.05, 0.28, 1.25), 0.0, 1.0);
+      if (isRib > 0.5) wBud = mix(wBud, vec3(0.043, 0.420, 0.270), 0.42);
+      waitingCol = clamp(wBud * clamp(sh * 1.12, 0.34, 1.32), 0.0, 1.0);
 
-      // Royal: deep royal emerald base -> wine-rose mid -> champagne-gold tip
-      vec3 rBud = mix(vec3(0.027, 0.349, 0.227), vec3(0.561, 0.114, 0.251), smoothstep(0.14, 0.62, sAlong));
+      // Royal: luminous royal emerald base -> wine-rose mid -> champagne-gold tip
+      vec3 rBud = mix(vec3(0.063, 0.659, 0.408), vec3(0.561, 0.114, 0.251), smoothstep(0.16, 0.64, sAlong));
       rBud = mix(rBud, vec3(1.000, 0.886, 0.710), smoothstep(0.60, 1.0, sAlong) * 0.78);
-      if (isRib > 0.5) rBud = mix(rBud, vec3(0.027, 0.282, 0.180), 0.45);
-      royalCol = clamp(rBud * clamp(sh * 1.08, 0.26, 1.28), 0.0, 1.0);
+      if (isRib > 0.5) rBud = mix(rBud, vec3(0.039, 0.390, 0.245), 0.40);
+      royalCol = clamp(rBud * clamp(sh * 1.12, 0.34, 1.32), 0.0, 1.0);
     } else {
       waitingCol = mix(vec3(0.851, 0.655, 0.737), vec3(1.000, 0.949, 0.969), tip);
       royalCol = mix(vec3(0.898, 0.635, 0.710), vec3(1.000, 0.886, 0.710), tip);
@@ -839,60 +887,58 @@ void main() {
       float isMidrib = aVec.y;
       float sh = aVec.z;
 
-      // Waiting: rich botanical emerald-jade #0A6B48 -> #22C482
-      vec3 wLeaf = mix(vec3(0.047, 0.541, 0.345), vec3(0.133, 0.898, 0.584), 0.24 + 0.68 * uAlong);
-      if (isMidrib > 0.5) wLeaf = mix(wLeaf, vec3(0.298, 0.940, 0.680), 0.55);
-      if (s > 0.94) wLeaf = mix(wLeaf, vec3(0.490, 1.000, 0.788), 0.40);
-      waitingCol = clamp(wLeaf * clamp(sh * 1.18, 0.42, 1.38), 0.0, 1.0);
+      // Waiting: luminous emerald foliage (#10A868 -> #38FFA8)
+      vec3 wLeaf = mix(vec3(0.063, 0.659, 0.408), vec3(0.220, 1.000, 0.659), 0.24 + 0.68 * uAlong);
+      if (isMidrib > 0.5) wLeaf = mix(wLeaf, vec3(0.420, 1.000, 0.760), 0.55);
+      waitingCol = clamp(wLeaf * clamp(sh * 1.16, 0.38, 1.38), 0.0, 1.0);
 
-      // Royal: deep royal emerald velvet #07593A -> #1AC27B + subtle champagne-gold sparkle accents
-      vec3 rLeaf = mix(vec3(0.047, 0.500, 0.320), vec3(0.120, 0.850, 0.550), 0.24 + 0.68 * uAlong);
-      if (isMidrib > 0.5) rLeaf = mix(rLeaf, vec3(0.282, 0.920, 0.640), 0.52);
-      if (s > 0.94) rLeaf = mix(rLeaf, vec3(0.490, 1.000, 0.788), 0.35);
-      rLeaf = clamp(rLeaf * clamp(sh * 1.18, 0.42, 1.38), 0.0, 1.0);
+      // Royal: luminous emerald velvet (#10A868 -> #38FFA8) + subtle champagne-gold sparkle accents
+      vec3 rLeaf = mix(vec3(0.063, 0.659, 0.408), vec3(0.220, 1.000, 0.659), 0.24 + 0.68 * uAlong);
+      if (isMidrib > 0.5) rLeaf = mix(rLeaf, vec3(0.420, 1.000, 0.760), 0.52);
+      rLeaf = clamp(rLeaf * clamp(sh * 1.16, 0.38, 1.38), 0.0, 1.0);
       if (s > 0.962) {
         rLeaf = mix(rLeaf, vec3(1.000, 0.886, 0.710), 0.65);
       }
       royalCol = rLeaf;
     } else {
-      waitingCol = mix(vec3(0.094, 0.620, 0.408), vec3(0.322, 0.890, 0.643), tip);
-      royalCol = mix(vec3(0.075, 0.560, 0.365), vec3(0.680, 0.840, 0.640), tip);
+      waitingCol = mix(vec3(0.110, 0.780, 0.500), vec3(0.360, 1.000, 0.720), tip);
+      royalCol = mix(vec3(0.100, 0.740, 0.480), vec3(0.550, 0.960, 0.720), tip);
     }
   } else {
     // Gossamer connecting lines (zone == 2.0): aVec = (lineEndSign, midRadialXY, bright)
     waitingCol = vec3(0.965, 0.780, 0.855) * aVec.z;
     royalCol = vec3(1.000, 0.886, 0.710) * aVec.z;
-    friendsCol = vec3(0.86, 0.84, 1.0) * aVec.z;
     vLineEnd = aVec.x;
     vLineRad = aVec.y;
     vIsConn = 1.0;
   }
 
-  if (zone >= 0.1 && zone < 0.3) {
-    friendsCol = mix(friendsCol, vec3(0.949, 0.922, 1.0), 0.30 + 0.40 * tip);
-  }
-
   vec3 col = mix(mix(waitingCol, royalCol, uRoyalMix), friendsCol, uFriendsMix);
-  col *= 1.0 - 0.20 * uWilt;
+  if (zone < 1.5) {
+    col *= (1.0 - 0.20 * uWilt);
+  }
   vC = vec4(col, uAlpha * (1.0 - 0.45 * tip));
   vGlow = 0.0;
 
+  // Soft additive emerald glow pass exclusively for stems, leaves & green bud calyx
   if (uGlowPass > 0.5) {
-    // Soft additive luminous aura on petal rims, buds, stems and leaves
     float gw = 0.0;
-    if (zone < 0.1) gw = smoothstep(0.78, 1.0, aVec.y) * 0.9;
-    else if (zone >= 0.6 && zone < 0.62) gw = smoothstep(0.78, 1.0, aVec.y) * 0.7;
-    else if (zone >= 0.8 && zone < 0.82) gw = 0.8;
-    else if (zone >= 0.95 && zone < 1.05) gw = 1.0;
+    if (zone >= 0.95 && zone < 1.05) {
+      gw = 1.0;
+    } else if (zone >= 0.78 && zone < 0.82) {
+      gw = (1.0 - smoothstep(0.35, 0.85, aVec.x)) * 0.9;
+    }
     if (gw < 0.01) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+    } else {
+      vec3 emeraldHalo = mix(vec3(0.063, 0.720, 0.440), vec3(0.240, 1.000, 0.680), 0.55);
+      vec3 friendHalo = vec3(0.280, 0.680, 0.600) * (1.0 - 0.28 * uWilt);
+      vec3 haloCol = mix(emeraldHalo, friendHalo, uFriendsMix);
+      gl_PointSize = (uPs * 6.0 / w) * 3.1;
+      vC = vec4(haloCol, uAlpha * gw);
+      vGlow = 1.0;
     }
-    vec3 pearl = mix(mix(vec3(1.0, 0.941, 0.969), vec3(1.0, 0.957, 0.902), uRoyalMix), vec3(0.949, 0.922, 1.0), uFriendsMix);
-    vec3 halo = zone >= 0.8 ? mix(col, vec3(0.490, 1.0, 0.788), 0.45) : mix(col, pearl, 0.40);
-    if (zone >= 0.8 && uFriendsMix > 0.5) halo = mix(col, vec3(0.70, 0.88, 0.85), 0.3);
-    gl_PointSize = uPs * 6.0 / w * 2.7;
-    vC = vec4(halo, uAlpha * gw);
-    vGlow = 1.0;
   }
 }
 `;
@@ -912,13 +958,15 @@ void main() {
     float r2 = dot(d, d);
     if (r2 > 0.25) discard;
     float soft = 1.0 - smoothstep(0.14, 0.25, r2);
-    if (vGlow > 0.5) soft = exp(-r2 * 16.0) * (1.0 - smoothstep(0.18, 0.25, r2));
+    if (vGlow > 0.5) {
+      soft = exp(-r2 * 14.0) * (1.0 - smoothstep(0.18, 0.25, r2));
+    }
     gl_FragColor = vec4(vC.rgb, vC.a * soft);
   } else if (vIsConn > 0.5) {
-    // Dual-end feather (kinaron par fade -> 0.0 at both ends) + radial bouquet envelope
-    float endFade = 1.0 - smoothstep(0.30, 1.0, abs(vLineEnd));
-    float outerFade = 1.0 - smoothstep(1.0, 1.6, vLineRad);
-    float centerSoft = mix(0.75, 1.0, smoothstep(0.08, 0.45, vLineRad));
+    // Strictly horizontal silk lines fading smoothly to 0.0 at both left and right edges
+    float endFade = 1.0 - smoothstep(0.18, 1.0, abs(vLineEnd));
+    float outerFade = 1.0 - smoothstep(0.92, 1.52, vLineRad);
+    float centerSoft = mix(0.68, 1.0, smoothstep(0.08, 0.42, vLineRad));
     float a = vC.a * endFade * outerFade * centerSoft;
     if (a < 0.002) discard;
     gl_FragColor = vec4(vC.rgb, a);
@@ -1170,8 +1218,9 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
 
     const frameLoop = (now) => {
       rafId = window.requestAnimationFrame(frameLoop);
-      const dt = Math.min(0.05, (now - last) / 1000);
-      const dtMood = Math.min(0.25, (now - last) / 1000);
+      const rawDt = (now - last) / 1000;
+      const dt = Math.min(0.05, rawDt);
+      const dtMood = Math.min(0.25, rawDt);
       last = now;
       t += dt;
 
@@ -1187,11 +1236,12 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       }
 
       const targetMood = MOOD_TARGETS[moodRef.current] || MOOD_TARGETS.waiting;
-      const kMood = Math.min(1, dtMood * 3.4);
+      const kMood = 1 - Math.exp(-dtMood * 3.4);
+      const kWilt = 1 - Math.exp(-dtMood * 2.5); // ~1.4s smooth downward wilt & revive
       cur.royalMix += (targetMood.royalMix - cur.royalMix) * kMood;
       cur.friendsMix += (targetMood.friendsMix - cur.friendsMix) * kMood;
-      cur.wilt += (targetMood.wilt - cur.wilt) * (1 - Math.exp(-dtMood * 2.6));
-      tw += dt * (1 - 0.45 * cur.wilt);
+      cur.wilt += (targetMood.wilt - cur.wilt) * kWilt;
+      tw += dt * (1 - 0.45 * cur.wilt); // slow wobble cadence by 45% when wilted
 
       const isDesktop = W >= 1024;
       const targetOffX = isDesktop ? (layoutRef.current === 'booking' ? -0.34 : -0.38) : 0.0;
@@ -1199,8 +1249,8 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       cur.offsetX += (targetOffX - cur.offsetX) * kMood;
       cur.offsetY += (targetOffY - cur.offsetY) * kMood;
 
-      const ay = Math.sin(t * 0.23) * 0.10 + ctrl.hoverX * 0.20 + ctrl.dragYaw;
-      const ax = Math.sin(t * 0.17 + 1) * 0.04 + ctrl.hoverY * 0.12 + ctrl.dragPitch;
+      const ay = Math.sin(tw * 0.23) * 0.10 + ctrl.hoverX * 0.20 + ctrl.dragYaw;
+      const ax = Math.sin(tw * 0.17 + 1) * 0.04 + ctrl.hoverY * 0.12 + ctrl.dragPitch;
       const cy = Math.cos(ay);
       const sy = Math.sin(ay);
       const cx = Math.cos(ax);
@@ -1250,7 +1300,7 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.uniform1f(starLoc.uShiftY, cur.offsetY);
       gl.drawArrays(gl.POINTS, 0, starBuf.n);
 
-      // Pale silver-lavender stardust drifting down from bowed petals (friends)
+      // Slow-falling silver-lavender stardust motes during 'friends' wilt
       if (cur.wilt > 0.02) {
         gl.bindBuffer(gl.ARRAY_BUFFER, fallBuf.b);
         gl.vertexAttribPointer(starLoc.aStarPos, 3, gl.FLOAT, false, 24, 0);
@@ -1267,17 +1317,17 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
 
       gl.uniformMatrix3fv(U.uR, false, R);
       gl.uniform1f(U.uT, tw);
-      gl.uniform1f(U.uWilt, cur.wilt);
-      gl.uniform1f(U.uGlowPass, 0.0);
       gl.uniform1f(U.uAsp, asp);
       const baseF = Math.min(6 / 2.08, (6 * asp) / 1.85);
       gl.uniform1f(U.uF, isDesktop ? baseF * 0.94 : baseF * 0.88);
       gl.uniform1f(U.uPs, Math.max(1.8, (Math.min(canvas.height, canvas.width * 1.2) / 900) * 2.65));
-      gl.uniform1f(U.uHair, 1.0 + 0.45 * Math.sin(t * 0.55));
+      gl.uniform1f(U.uHair, 1.0 + 0.45 * Math.sin(tw * 0.55));
       gl.uniform1f(U.uOffsetX, cur.offsetX);
       gl.uniform1f(U.uOffsetY, cur.offsetY);
       gl.uniform1f(U.uRoyalMix, cur.royalMix);
       gl.uniform1f(U.uFriendsMix, cur.friendsMix);
+      gl.uniform1f(U.uWilt, cur.wilt);
+      gl.uniform1f(U.uGlowPass, 0.0);
 
       // 2A. Glowing circular point-cloud petals, stamens, stems & leaves
       gl.disable(gl.BLEND);
@@ -1288,25 +1338,25 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       bindLilyBuf(B.pts);
       gl.drawArrays(gl.POINTS, 0, B.pts.n);
 
-      // 2A'. Soft additive luminous aura on foliage and petal rims
+      // 2A'. Soft additive emerald luminous halo on stems, leaves & green bud calyx
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       gl.depthMask(false);
       gl.uniform1f(U.uGlowPass, 1.0);
-      gl.uniform1f(U.uAlpha, 0.05);
+      gl.uniform1f(U.uAlpha, 0.055);
       gl.drawArrays(gl.POINTS, 0, B.pts.n);
       gl.uniform1f(U.uGlowPass, 0.0);
 
-      // 2B. Airy edge-faded gossamer connecting lines + shimmering petal cilia
+      // 2B. Strictly horizontal airy edge-faded gossamer silk lines + shimmering petal cilia
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       gl.uniform1f(U.uIsPoint, 0.0);
-      gl.uniform1f(U.uAlpha, 0.24);
+      gl.uniform1f(U.uAlpha, 0.20);
       bindLilyBuf(B.conn);
       gl.drawArrays(gl.LINES, 0, B.conn.n);
 
-      gl.uniform1f(U.uAlpha, 0.92);
+      gl.uniform1f(U.uAlpha, 0.72);
       gl.uniform1f(U.uBias, 0.004);
       bindLilyBuf(B.hair);
       gl.drawArrays(gl.LINES, 0, B.hair.n);
