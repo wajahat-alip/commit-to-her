@@ -179,7 +179,7 @@ export default function ScrapbookLetter({ onUnlockBooking }) {
                   className="paper-ink-cta inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-medium tracking-[0.05em] sm:px-6"
                 >
                   <Lock className="h-3.5 w-3.5 text-gold-champagne" strokeWidth={1.6} aria-hidden="true" />
-                  <span>Unlock Future Chapter (2030 / 2031)</span>
+                  <span>Ab Tumhari Baari... {'\u2728'}</span>
                 </button>
               </footer>
             </motion.article>

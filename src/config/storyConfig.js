@@ -57,4 +57,37 @@ export const STORY_CONFIG = {
       text: 'arrived in Faisalabad.',
     },
   ],
+  web3formsAccessKey:
+    import.meta.env.VITE_WEB3FORMS_KEY || 'PASTE_YOUR_WEB3FORMS_ACCESS_KEY_HERE',
+  reactionGifs: {
+    catRose: {
+      local: '/media/gifs/cat-rose.gif',
+      remote: 'https://media1.tenor.com/m/E4auL-XxaaYAAAAd/floreyonce-cat.gif',
+    },
+    tangledLanterns: {
+      local: '/media/gifs/tangled-lanterns.gif',
+      remote: 'https://i.gifer.com/53ji.gif',
+    },
+    kittyPrince: {
+      local: '/media/gifs/kitty-prince.gif',
+      remote:
+        'https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjExN2V4ZWQ4bGx1MGZqZzY5ZW1yOXdjenZ0YzBleXlkdmRjYnAzMW02MiZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/JdGtne8cU2gY4wXtVM/giphy.gif',
+    },
+    catFlower: {
+      local: '/media/gifs/cat-flower.gif',
+      remote: 'https://media.tenor.com/ns27oDL6PPIAAAAM/cats-cat-with-flower.gif',
+    },
+    kittyFuture: {
+      local: '/media/gifs/kitty-future.gif',
+      remote:
+        'https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExemJkcGhkemtkemFxcW13OXozODhnNnU5dDlmZHVsbnVoOHlucXF4OSZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/xT3i17jHZWvhb2SLXG/giphy.gif',
+    },
+  },
+  bookingYears: ['2030', '2031', 'Jab Naseeb Chahe \u2728'],
+  bookingMeetups: [
+    'Midnight Chai & Long Walk',
+    'Karachi Sea View Sunset',
+    'Ghanta Ghar se Forever',
+    'Apna Custom Plan',
+  ],
 };

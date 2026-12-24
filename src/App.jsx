@@ -4,7 +4,9 @@ import FlightScene from './scenes/FlightScene';
 import HeartScene from './scenes/HeartScene';
 import RoseScene from './scenes/RoseScene';
 import LetterScene from './scenes/LetterScene';
-import BookingSceneStub from './scenes/BookingSceneStub';
+import QuestionScene from './scenes/QuestionScene';
+import BookingScene from './scenes/BookingScene';
+import LilyCanvas from './components/lily/LilyCanvas';
 import FilmOverlay from './components/chrome/FilmOverlay';
 import MusicToggle from './components/chrome/MusicToggle';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
@@ -19,7 +21,7 @@ function parseInspectionParams() {
   const tParam = params.get('t');
   const zoomParam = params.get('zoom');
 
-  const validStages = ['flight', 'heart', 'rose', 'letter', 'booking'];
+  const validStages = ['flight', 'heart', 'rose', 'letter', 'question', 'booking'];
   const initialStage = validStages.includes(stageParam) ? stageParam : 'flight';
 
   const parsedRot = rotParam !== null && rotParam !== '' ? Number(rotParam) : NaN;
@@ -33,8 +35,8 @@ function parseInspectionParams() {
 }
 
 /**
- * Modular stage state machine ready for all 6 chapters:
- * 'flight' -> 'heart' -> 'rose' -> 'letter' -> 'booking' -> 'finale'
+ * Full 6-stage interactive confession flow:
+ * 'flight' -> 'heart' -> 'rose' -> 'letter' -> 'question' -> 'booking'
  */
 export default function App() {
   const inspection = useMemo(() => parseInspectionParams(), []);
@@ -43,6 +45,9 @@ export default function App() {
   const [activeRotDeg, setActiveRotDeg] = useState(inspection.initialRotDeg);
   const [activeRoseTime, setActiveRoseTime] = useState(inspection.roseTime);
   const [activeRoseZoom, setActiveRoseZoom] = useState(inspection.roseZoom);
+  const [lilyMood, setLilyMood] = useState(
+    inspection.initialStage === 'booking' ? 'booking' : 'waiting'
+  );
   const { isPlaying, toggleMusic } = useAmbientAudio();
 
   const handleFlightHandoff = useCallback(() => {
@@ -60,7 +65,13 @@ export default function App() {
     setStage('letter');
   }, []);
 
-  const handleUnlockBooking = useCallback(() => {
+  const handleOpenQuestion = useCallback(() => {
+    setLilyMood('waiting');
+    setStage('question');
+  }, []);
+
+  const handleOpenBooking = useCallback(() => {
+    setLilyMood('booking');
     setStage('booking');
   }, []);
 
@@ -79,16 +90,32 @@ export default function App() {
     setStage('letter');
   }, []);
 
+  const handleBackToQuestion = useCallback(() => {
+    setLilyMood('waiting');
+    setStage('question');
+  }, []);
+
   const handleReplayFlight = useCallback(() => {
     setActiveRotDeg(null);
+    setLilyMood('waiting');
     setFlightRunKey((k) => k + 1);
     setStage('flight');
   }, []);
+
+  const showLilyBackdrop = stage === 'question' || stage === 'booking';
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-ink-deep text-ivory-warm">
       {/* Persistent top-right user-triggered ambient music toggle */}
       <MusicToggle isPlaying={isPlaying} onToggle={toggleMusic} />
+
+      {/* Persistent live Kenzamn/lily WebGL backdrop across Scene 3.5 ('question') and Scene 4 ('booking') */}
+      {showLilyBackdrop && (
+        <LilyCanvas
+          mood={stage === 'booking' ? 'booking' : lilyMood}
+          layout={stage === 'booking' ? 'booking' : 'question'}
+        />
+      )}
 
       {/* Silky crossfade scene orchestrator */}
       <AnimatePresence mode="sync">
@@ -119,12 +146,26 @@ export default function App() {
           <LetterScene
             key="letter"
             onBackToRose={handleBackToRose}
-            onUnlockBooking={handleUnlockBooking}
+            onUnlockBooking={handleOpenQuestion}
+          />
+        )}
+
+        {stage === 'question' && (
+          <QuestionScene
+            key="question"
+            onProceedToBooking={handleOpenBooking}
+            onBackToLetter={handleBackToLetter}
+            onRevisitRose={handleBackToRose}
+            onMoodChange={setLilyMood}
           />
         )}
 
         {stage === 'booking' && (
-          <BookingSceneStub key="booking" onBackToLetter={handleBackToLetter} />
+          <BookingScene
+            key="booking"
+            onBackToQuestion={handleBackToQuestion}
+            onReplayJourney={handleReplayFlight}
+          />
         )}
       </AnimatePresence>
 
