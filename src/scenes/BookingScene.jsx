@@ -297,13 +297,13 @@ export default function BookingScene({ onBackToQuestion, onReplayJourney }) {
                     <button
                       type="submit"
                       disabled={isReserving}
-                      className="stationery-cta flex w-full items-center justify-center gap-2 rounded-full px-6 py-2.5 text-xs font-medium tracking-[0.07em] text-ivory-warm sm:text-[13px]"
+                      className="flex w-full items-center justify-center gap-2 rounded-full border border-[#FFF3D6]/70 bg-gradient-to-r from-[#E2B97C] via-[#F5DBA8] to-[#E2B97C] px-6 py-2.5 text-xs font-semibold tracking-[0.07em] text-[#140812] shadow-[0_0_24px_rgba(242,207,160,0.34)] transition-all duration-300 hover:brightness-105 hover:shadow-[0_0_30px_rgba(242,207,160,0.48)] active:scale-[0.985] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-champagne disabled:cursor-wait disabled:opacity-80 sm:text-[13px]"
                     >
                       {isReserving ? (
                         <>
                           <Loader2
-                            className="h-4 w-4 animate-spin text-gold-champagne"
-                            strokeWidth={1.6}
+                            className="h-4 w-4 animate-spin text-[#140812]"
+                            strokeWidth={1.7}
                             aria-hidden="true"
                           />
                           <span>Sealing Boarding Pass...</span>

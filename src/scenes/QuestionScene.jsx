@@ -233,13 +233,17 @@ export default function QuestionScene({
                     <ReactionGifImage
                       gifKey={activePolaroid.gifKey}
                       alt={activePolaroid.caption}
-                      className="h-full w-full object-cover"
+                      className={
+                        activePolaroid.gifKey === 'catRose'
+                          ? 'h-full w-full scale-[1.12] object-cover object-[50%_26%]'
+                          : 'h-full w-full object-cover'
+                      }
                     />
                   </motion.div>
                 </AnimatePresence>
               </div>
 
-              <figcaption className="mt-2 min-h-[30px] px-0.5 text-center font-serif text-[13px] italic leading-[1.28] text-[#3A2B26] sm:text-[13.5px]">
+              <figcaption className="mt-2 min-h-[32px] px-0.5 text-center font-serif text-[13.5px] font-medium italic leading-snug text-[#2A1B22] sm:text-[14px]">
                 <AnimatePresence mode="wait">
                   <motion.span
                     key={activePolaroid.id}
@@ -344,20 +348,35 @@ export default function QuestionScene({
                     <button
                       type="submit"
                       disabled={!canSubmit}
-                      className={[
-                        'stationery-cta flex w-full items-center justify-center gap-2 rounded-full px-6 py-2.5 text-xs font-medium tracking-[0.07em] text-ivory-warm sm:text-[13px]',
-                        !canSubmit ? 'cursor-not-allowed opacity-45' : '',
-                      ].join(' ')}
+                      className={
+                        canSubmit
+                          ? 'flex w-full items-center justify-center gap-2 rounded-full border border-[#FFF3D6]/70 bg-gradient-to-r from-[#E2B97C] via-[#F5DBA8] to-[#E2B97C] px-6 py-2.5 text-xs font-semibold tracking-[0.07em] text-[#140812] shadow-[0_0_24px_rgba(242,207,160,0.34)] transition-all duration-300 hover:brightness-105 hover:shadow-[0_0_30px_rgba(242,207,160,0.48)] active:scale-[0.985] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-champagne sm:text-[13px]'
+                          : 'stationery-cta flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full px-6 py-2.5 text-xs font-medium tracking-[0.07em] text-ivory-warm opacity-45 sm:text-[13px]'
+                      }
                     >
                       {isSending ? (
                         <>
-                          <Loader2 className="h-4 w-4 animate-spin text-gold-champagne" strokeWidth={1.6} aria-hidden="true" />
+                          <Loader2
+                            className={[
+                              'h-4 w-4 animate-spin',
+                              canSubmit ? 'text-[#140812]' : 'text-gold-champagne',
+                            ].join(' ')}
+                            strokeWidth={1.7}
+                            aria-hidden="true"
+                          />
                           <span>Sending quietly...</span>
                         </>
                       ) : (
                         <>
                           <span>Send to {STORY_CONFIG.senderName}</span>
-                          <Send className="h-3.5 w-3.5 text-gold-champagne" strokeWidth={1.6} aria-hidden="true" />
+                          <Send
+                            className={[
+                              'h-3.5 w-3.5',
+                              canSubmit ? 'text-[#140812]' : 'text-gold-champagne',
+                            ].join(' ')}
+                            strokeWidth={1.7}
+                            aria-hidden="true"
+                          />
                         </>
                       )}
                     </button>
