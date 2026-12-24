@@ -58,7 +58,7 @@ export const STORY_CONFIG = {
     },
   ],
   web3formsAccessKey:
-    import.meta.env.VITE_WEB3FORMS_KEY || 'PASTE_YOUR_WEB3FORMS_ACCESS_KEY_HERE',
+    import.meta.env.VITE_WEB3FORMS_KEY || '3d192bb4-9fab-431e-b166-70d0984300cc',
   reactionGifs: {
     catRose: {
       local: '/media/gifs/cat-rose.gif',
