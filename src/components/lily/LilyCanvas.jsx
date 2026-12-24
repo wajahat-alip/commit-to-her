@@ -3,10 +3,10 @@ import React, { useEffect, useRef } from 'react';
 const TAU = Math.PI * 2;
 
 const MOOD_TARGETS = {
-  waiting: { royalMix: 0.0, friendsMix: 0.0 },
-  yes: { royalMix: 1.0, friendsMix: 0.0 },
-  booking: { royalMix: 1.0, friendsMix: 0.0 },
-  friends: { royalMix: 0.0, friendsMix: 1.0 },
+  waiting: { royalMix: 0.0, friendsMix: 0.0, wilt: 0.0 },
+  yes: { royalMix: 1.0, friendsMix: 0.0, wilt: 0.0 },
+  booking: { royalMix: 1.0, friendsMix: 0.0, wilt: 0.0 },
+  friends: { royalMix: 0.0, friendsMix: 1.0, wilt: 1.0 },
 };
 
 // Module-level geometry cache so navigating between Question <-> Booking or remounting takes 0ms
@@ -30,7 +30,7 @@ let cachedGeometry = null;
  *   2.00 = Gossamer connecting lines (CONN)
  */
 function getOrBuildLilyGeometry(isCompactDevice) {
-  const tierKey = isCompactDevice ? 'compact-v2' : 'full-v2';
+  const tierKey = isCompactDevice ? 'compact-v3' : 'full-v3';
   if (cachedGeometry && cachedGeometry.tierKey === tierKey) {
     return cachedGeometry;
   }
@@ -235,9 +235,9 @@ function getOrBuildLilyGeometry(isCompactDevice) {
       if (mode === 'leaf') {
         meta = [u, av < 0.06 ? 1.0 : 0.0, sh];
       } else if (mode === 'wilt') {
-        meta = [u, av, sh * (spotHit ? 0.52 : 1.0)];
+        meta = [u, av, sh + (spotHit ? 10.0 : 0.0)];
       } else {
-        meta = [u, av, sh * (spotHit ? 0.36 : 1.0) * (front ? 1.0 : 0.86)];
+        meta = [u, av, sh * (front ? 1.0 : 0.86) + (spotHit ? 10.0 : 0.0)];
       }
 
       put(PTS, W, c, meta, rand(), 0, ptsZone);
@@ -343,7 +343,7 @@ function getOrBuildLilyGeometry(isCompactDevice) {
   const leafN = isCompactDevice ? 4600 : 6200;
   const budN = isCompactDevice ? 6200 : 8200;
   const stemN = isCompactDevice ? 3000 : 4000;
-  const connTarget = isCompactDevice ? 2200 : 3200;
+  const connTarget = isCompactDevice ? 1300 : 1900;
 
   const addLily = (center, axis, L, opts = {}) => {
     const fr = frame(center, axis);
@@ -464,22 +464,22 @@ function getOrBuildLilyGeometry(isCompactDevice) {
   });
   let made = 0;
   let guard = 0;
-  while (made < connTarget && guard < 180000) {
+  while (made < connTarget && guard < 500000) {
     guard += 1;
     const a = surfSamples[(rand() * surfSamples.length) | 0];
     const row = bins.get(Math.floor(a[1] / bh) + ((rand() * 3) | 0) - 1);
     if (!row) continue;
     const b = surfSamples[row[(rand() * row.length) | 0]];
     const dx = Math.abs(a[0] - b[0]);
-    if (dx < 0.12 || dx > 0.52) continue;
+    if (dx < 0.14 || dx > 0.75) continue;
     if (Math.abs(a[1] - b[1]) > 0.036) continue;
-    if (Math.abs(a[2] - b[2]) > 0.34) continue;
+    if (Math.abs(a[2] - b[2]) > 0.6) continue;
 
     const z = Math.min(a[2], b[2]) - rnd(0.03, 0.14);
     const midX = 0.5 * (a[0] + b[0]);
     const midY = 0.5 * (a[1] + b[1]);
     const midRad = Math.hypot((midX - 0.02) * 0.92, (midY + 0.15) * 0.48);
-    const g = rnd(0.50, 1.0);
+    const g = rnd(0.62, 1.0);
     const col = [g, g * 0.95, g * 0.93];
     const seedA = rand();
     const seedB = rand();
@@ -501,8 +501,19 @@ function getOrBuildLilyGeometry(isCompactDevice) {
     starArr[idx + 5] = rand() < 0.7 ? rnd(0.68, 1.0) : rnd(0.0, 0.25);
   }
 
+  const fallCount = 70;
+  const fallArr = new Float32Array(fallCount * 6);
+  for (let i = 0; i < fallCount; i += 1) {
+    const idx = i * 6;
+    fallArr[idx] = rnd(-3.8, 3.8);
+    fallArr[idx + 3] = rnd(1.4, 3.0);
+    fallArr[idx + 4] = rnd(0, TAU);
+  }
+
   cachedGeometry = {
     tierKey,
+    fallArr,
+    fallCount,
     ptsArr: new Float32Array(PTS),
     ptsCount: PTS.length / 12,
     hairArr: new Float32Array(HAIR),
@@ -561,12 +572,35 @@ uniform float uAsp;
 uniform float uDpr;
 uniform float uParallaxX;
 uniform float uParallaxY;
+uniform float uFall;
+uniform float uWilt;
+uniform float uShiftX;
+uniform float uShiftY;
 
 varying float vAlpha;
 varying float vGoldMix;
+varying float vFall;
 
 void main() {
   float ph = aStarMeta.y;
+  vFall = uFall;
+  if (uFall > 0.5) {
+    if (uWilt < 0.02) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      vGoldMix = 0.0;
+      return;
+    }
+    float cyc = fract(uT * (0.05 + 0.025 * aStarMeta.x) + ph * 0.159);
+    float nx = uShiftX + aStarPos.x * 0.085 + sin(uT * 0.3 + ph * 2.0) * 0.02;
+    float ny = 0.45 + uShiftY - cyc * 1.1;
+    gl_Position = vec4(nx, ny, 0.0, 1.0);
+    gl_PointSize = aStarMeta.x * uDpr * 0.95;
+    vAlpha = uWilt * 0.55 * sin(cyc * 3.14159);
+    vGoldMix = 0.0;
+    return;
+  }
   vec3 p = aStarPos;
   p.x += sin(uT * 0.14 + ph) * 0.08 + uParallaxX * (0.28 + 0.08 * p.z);
   p.y += cos(uT * 0.11 + ph * 1.3) * 0.07 + uParallaxY * (0.22 + 0.06 * p.z);
@@ -587,6 +621,7 @@ const STAR_FRAGMENT_SHADER_SRC = `
 precision mediump float;
 varying float vAlpha;
 varying float vGoldMix;
+varying float vFall;
 
 void main() {
   vec2 d = gl_PointCoord - 0.5;
@@ -598,6 +633,7 @@ void main() {
   vec3 ivory = vec3(0.980, 0.949, 0.902);
   vec3 gold = vec3(0.949, 0.812, 0.627);
   vec3 col = mix(ivory, gold, vGoldMix);
+  if (vFall > 0.5) col = vec3(0.86, 0.84, 1.0);
 
   gl_FragColor = vec4(col, vAlpha * falloff);
 }
@@ -621,8 +657,11 @@ uniform float uOffsetX;
 uniform float uOffsetY;
 uniform float uRoyalMix;
 uniform float uFriendsMix;
+uniform float uWilt;
+uniform float uGlowPass;
 
 varying vec4 vC;
+varying float vGlow;
 varying float vLineEnd;
 varying float vLineRad;
 varying float vIsConn;
@@ -644,6 +683,18 @@ void main() {
   p += 0.042 * flow(p, uT);                                                                // slow breathing wobble
   p += 0.011 * flow(p * 3.7 + 4.0, uT * 1.9);                                              // surface ripple
   p += 0.0032 * vec3(sin(uT * 2.3 + s * 90.0), cos(uT * 2.9 + s * 70.0), sin(uT * 1.7 + s * 50.0)); // grain shimmer
+
+  // Poetic wilt: anchored roots, quadratic gravitational bow of upper stems and blossoms
+  float hh = clamp((aPos.y + 2.2) / 3.7, 0.0, 1.0);
+  float hb = hh * hh;
+  float wAng = uWilt * hb * 0.42;
+  float wc = cos(wAng);
+  float ws = sin(wAng);
+  vec2 wd = vec2(p.x - 0.12, p.y + 2.2);
+  p.x = 0.12 + wd.x * wc + wd.y * ws;
+  p.y = -2.2 + (-wd.x * ws + wd.y * wc);
+  p.y -= uWilt * hb * 0.32;
+  p.z += uWilt * hb * 0.12;
 
   if (tip > 0.01) {
     vec3 hv = aVec * uHair * (0.7 + 0.5 * sin(uT * 1.4 + s * 40.0));
@@ -683,7 +734,8 @@ void main() {
     // Main lily petals PTS: aVec = (u, av, shadeWithSpots)
     float u = aVec.x;
     float av = aVec.y;
-    float sh = aVec.z;
+    float spot = step(5.0, aVec.z);
+    float sh = aVec.z - spot * 10.0;
 
     // Waiting: #5A183D -> #9E3268 -> #DC6E9E -> #F6C0D6 -> #FFF2F7
     vec3 wCore = mix(vec3(0.353, 0.094, 0.239), vec3(0.620, 0.196, 0.408), smoothstep(0.0, 0.34, u));
@@ -692,13 +744,15 @@ void main() {
     vec3 wPetal = mix(wCore, wMid, wMidMix);
     float wRim = max(smoothstep(0.72, 1.0, av), smoothstep(0.80, 1.0, u) * 0.82);
     wPetal = mix(wPetal, vec3(1.000, 0.949, 0.969), wRim);
-    waitingCol = clamp(wPetal * clamp(sh * 1.06, 0.22, 1.38), 0.0, 1.0);
+    waitingCol = clamp(wPetal * clamp(sh * mix(1.0, 0.5, spot) * 1.06, 0.22, 1.38), 0.0, 1.0);
 
     // Royal ('yes' / 'booking'): #680820 -> #B3123A -> #DF2450 -> #FF547E + liquid champagne-gold tips #FFE2B5 -> #FFF6E8
     vec3 rCore = mix(vec3(0.408, 0.031, 0.125), vec3(0.702, 0.071, 0.227), smoothstep(0.0, 0.34, u));
     vec3 rMid = mix(vec3(0.875, 0.141, 0.314), vec3(1.000, 0.329, 0.494), smoothstep(0.28, 0.86, max(u, av)));
     float rMidMix = max(smoothstep(0.20, 0.76, u), smoothstep(0.20, 0.76, av) * 0.85);
     vec3 rCrimson = mix(rCore, rMid, rMidMix) * clamp(sh * 1.12, 0.22, 1.42);
+    // Soft velvet wine-crimson freckles (#3B0414) instead of harsh black dots
+    rCrimson = mix(rCrimson, vec3(0.231, 0.016, 0.078) * clamp(sh * 1.25, 0.75, 1.45), spot * 0.80);
     float goldRim = max(smoothstep(0.82, 1.0, av), smoothstep(0.86, 1.0, u) * 0.88);
     vec3 goldTip = mix(vec3(1.000, 0.886, 0.710), vec3(1.000, 0.965, 0.910), smoothstep(0.88, 1.0, max(av, u)));
     royalCol = mix(rCrimson, goldTip * clamp(sh * 0.55 + 0.62, 0.72, 1.25), goldRim * 0.88);
@@ -708,8 +762,8 @@ void main() {
     royalCol = clamp(royalCol, 0.0, 1.0);
   } else if (zone < 0.3) {
     // Main lily petal HAIR cilia
-    waitingCol = mix(vec3(0.965, 0.753, 0.839), vec3(1.000, 0.949, 0.969), tip);
-    royalCol = mix(vec3(1.000, 0.886, 0.710), vec3(1.000, 0.965, 0.910), tip);
+    waitingCol = mix(vec3(0.965, 0.753, 0.839), vec3(1.000, 0.941, 0.969), tip);
+    royalCol = mix(vec3(1.000, 0.886, 0.710), vec3(1.000, 0.957, 0.902), tip);
   } else if (zone < 0.5) {
     // Stamens / anthers / pistil PTS: aVec = (tAlong, kindFlag 0=fil 0.5=anther 1=pistil, sh)
     float tAlong = aVec.x;
@@ -738,7 +792,8 @@ void main() {
     if (zone < 0.62) {
       float u = aVec.x;
       float av = aVec.y;
-      float sh = aVec.z;
+      float wSpot = step(5.0, aVec.z);
+      float sh = (aVec.z - wSpot * 10.0) * mix(1.0, 0.75, wSpot);
 
       // Waiting: dusty rose-pearl #B86B8E -> #EBD0DC -> #FFF2F7 (zero muddy yellow)
       vec3 wWilt = mix(vec3(0.722, 0.420, 0.557), vec3(0.922, 0.816, 0.863), smoothstep(0.15, 0.85, max(av, u * 0.85)));
@@ -785,14 +840,16 @@ void main() {
       float sh = aVec.z;
 
       // Waiting: rich botanical emerald-jade #0A6B48 -> #22C482
-      vec3 wLeaf = mix(vec3(0.039, 0.420, 0.282), vec3(0.133, 0.769, 0.510), 0.24 + 0.68 * uAlong);
-      if (isMidrib > 0.5) wLeaf = mix(wLeaf, vec3(0.298, 0.878, 0.627), 0.55);
-      waitingCol = clamp(wLeaf * clamp(sh * 1.08, 0.26, 1.32), 0.0, 1.0);
+      vec3 wLeaf = mix(vec3(0.047, 0.541, 0.345), vec3(0.133, 0.898, 0.584), 0.24 + 0.68 * uAlong);
+      if (isMidrib > 0.5) wLeaf = mix(wLeaf, vec3(0.298, 0.940, 0.680), 0.55);
+      if (s > 0.94) wLeaf = mix(wLeaf, vec3(0.490, 1.000, 0.788), 0.40);
+      waitingCol = clamp(wLeaf * clamp(sh * 1.18, 0.42, 1.38), 0.0, 1.0);
 
       // Royal: deep royal emerald velvet #07593A -> #1AC27B + subtle champagne-gold sparkle accents
-      vec3 rLeaf = mix(vec3(0.027, 0.349, 0.227), vec3(0.102, 0.761, 0.482), 0.24 + 0.68 * uAlong);
-      if (isMidrib > 0.5) rLeaf = mix(rLeaf, vec3(0.282, 0.875, 0.608), 0.52);
-      rLeaf = clamp(rLeaf * clamp(sh * 1.08, 0.26, 1.32), 0.0, 1.0);
+      vec3 rLeaf = mix(vec3(0.047, 0.500, 0.320), vec3(0.120, 0.850, 0.550), 0.24 + 0.68 * uAlong);
+      if (isMidrib > 0.5) rLeaf = mix(rLeaf, vec3(0.282, 0.920, 0.640), 0.52);
+      if (s > 0.94) rLeaf = mix(rLeaf, vec3(0.490, 1.000, 0.788), 0.35);
+      rLeaf = clamp(rLeaf * clamp(sh * 1.18, 0.42, 1.38), 0.0, 1.0);
       if (s > 0.962) {
         rLeaf = mix(rLeaf, vec3(1.000, 0.886, 0.710), 0.65);
       }
@@ -805,13 +862,38 @@ void main() {
     // Gossamer connecting lines (zone == 2.0): aVec = (lineEndSign, midRadialXY, bright)
     waitingCol = vec3(0.965, 0.780, 0.855) * aVec.z;
     royalCol = vec3(1.000, 0.886, 0.710) * aVec.z;
+    friendsCol = vec3(0.86, 0.84, 1.0) * aVec.z;
     vLineEnd = aVec.x;
     vLineRad = aVec.y;
     vIsConn = 1.0;
   }
 
+  if (zone >= 0.1 && zone < 0.3) {
+    friendsCol = mix(friendsCol, vec3(0.949, 0.922, 1.0), 0.30 + 0.40 * tip);
+  }
+
   vec3 col = mix(mix(waitingCol, royalCol, uRoyalMix), friendsCol, uFriendsMix);
+  col *= 1.0 - 0.20 * uWilt;
   vC = vec4(col, uAlpha * (1.0 - 0.45 * tip));
+  vGlow = 0.0;
+
+  if (uGlowPass > 0.5) {
+    // Soft additive luminous aura on petal rims, buds, stems and leaves
+    float gw = 0.0;
+    if (zone < 0.1) gw = smoothstep(0.78, 1.0, aVec.y) * 0.9;
+    else if (zone >= 0.6 && zone < 0.62) gw = smoothstep(0.78, 1.0, aVec.y) * 0.7;
+    else if (zone >= 0.8 && zone < 0.82) gw = 0.8;
+    else if (zone >= 0.95 && zone < 1.05) gw = 1.0;
+    if (gw < 0.01) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
+    vec3 pearl = mix(mix(vec3(1.0, 0.941, 0.969), vec3(1.0, 0.957, 0.902), uRoyalMix), vec3(0.949, 0.922, 1.0), uFriendsMix);
+    vec3 halo = zone >= 0.8 ? mix(col, vec3(0.490, 1.0, 0.788), 0.45) : mix(col, pearl, 0.40);
+    if (zone >= 0.8 && uFriendsMix > 0.5) halo = mix(col, vec3(0.70, 0.88, 0.85), 0.3);
+    gl_PointSize = uPs * 6.0 / w * 2.7;
+    vC = vec4(halo, uAlpha * gw);
+    vGlow = 1.0;
+  }
 }
 `;
 
@@ -819,6 +901,7 @@ const FRAGMENT_SHADER_SRC = `
 precision mediump float;
 uniform float uIsPoint;
 varying vec4 vC;
+varying float vGlow;
 varying float vLineEnd;
 varying float vLineRad;
 varying float vIsConn;
@@ -829,12 +912,13 @@ void main() {
     float r2 = dot(d, d);
     if (r2 > 0.25) discard;
     float soft = 1.0 - smoothstep(0.14, 0.25, r2);
+    if (vGlow > 0.5) soft = exp(-r2 * 16.0) * (1.0 - smoothstep(0.18, 0.25, r2));
     gl_FragColor = vec4(vC.rgb, vC.a * soft);
   } else if (vIsConn > 0.5) {
     // Dual-end feather (kinaron par fade -> 0.0 at both ends) + radial bouquet envelope
-    float endFade = pow(max(0.0, 1.0 - vLineEnd * vLineEnd), 1.45);
-    float outerFade = 1.0 - smoothstep(0.75, 1.32, vLineRad);
-    float centerSoft = mix(0.45, 1.0, smoothstep(0.08, 0.45, vLineRad));
+    float endFade = 1.0 - smoothstep(0.30, 1.0, abs(vLineEnd));
+    float outerFade = 1.0 - smoothstep(1.0, 1.6, vLineRad);
+    float centerSoft = mix(0.75, 1.0, smoothstep(0.08, 0.45, vLineRad));
     float a = vC.a * endFade * outerFade * centerSoft;
     if (a < 0.002) discard;
     gl_FragColor = vec4(vC.rgb, a);
@@ -919,6 +1003,10 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       uDpr: gl.getUniformLocation(starP.prog, 'uDpr'),
       uParallaxX: gl.getUniformLocation(starP.prog, 'uParallaxX'),
       uParallaxY: gl.getUniformLocation(starP.prog, 'uParallaxY'),
+      uFall: gl.getUniformLocation(starP.prog, 'uFall'),
+      uWilt: gl.getUniformLocation(starP.prog, 'uWilt'),
+      uShiftX: gl.getUniformLocation(starP.prog, 'uShiftX'),
+      uShiftY: gl.getUniformLocation(starP.prog, 'uShiftY'),
     };
 
     const loc = {
@@ -942,6 +1030,8 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       'uOffsetY',
       'uRoyalMix',
       'uFriendsMix',
+      'uWilt',
+      'uGlowPass',
       'uIsPoint',
     ].forEach((name) => {
       U[name] = gl.getUniformLocation(lilyP.prog, name);
@@ -959,6 +1049,7 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
 
     const bgBuf = makeBuf(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 4);
     const starBuf = makeBuf(geom.starArr, geom.starCount);
+    const fallBuf = makeBuf(geom.fallArr, geom.fallCount);
     const B = {
       pts: makeBuf(geom.ptsArr, geom.ptsCount),
       hair: makeBuf(geom.hairArr, geom.hairCount),
@@ -1067,17 +1158,20 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
     const cur = {
       royalMix: initTarget.royalMix,
       friendsMix: initTarget.friendsMix,
+      wilt: initTarget.wilt,
       offsetX: W >= 1024 ? (layoutRef.current === 'booking' ? -0.34 : -0.38) : 0.0,
       offsetY: W >= 1024 ? 0.0 : layoutRef.current === 'booking' ? 0.24 : 0.34,
     };
 
     let t = 0;
+    let tw = 0;
     let last = performance.now();
     let rafId = 0;
 
     const frameLoop = (now) => {
       rafId = window.requestAnimationFrame(frameLoop);
       const dt = Math.min(0.05, (now - last) / 1000);
+      const dtMood = Math.min(0.25, (now - last) / 1000);
       last = now;
       t += dt;
 
@@ -1093,9 +1187,11 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       }
 
       const targetMood = MOOD_TARGETS[moodRef.current] || MOOD_TARGETS.waiting;
-      const kMood = Math.min(1, dt * 3.4);
+      const kMood = Math.min(1, dtMood * 3.4);
       cur.royalMix += (targetMood.royalMix - cur.royalMix) * kMood;
       cur.friendsMix += (targetMood.friendsMix - cur.friendsMix) * kMood;
+      cur.wilt += (targetMood.wilt - cur.wilt) * (1 - Math.exp(-dtMood * 2.6));
+      tw += dt * (1 - 0.45 * cur.wilt);
 
       const isDesktop = W >= 1024;
       const targetOffX = isDesktop ? (layoutRef.current === 'booking' ? -0.34 : -0.38) : 0.0;
@@ -1148,7 +1244,20 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.uniform1f(starLoc.uDpr, DPR);
       gl.uniform1f(starLoc.uParallaxX, -ay * 0.32);
       gl.uniform1f(starLoc.uParallaxY, ax * 0.28);
+      gl.uniform1f(starLoc.uFall, 0.0);
+      gl.uniform1f(starLoc.uWilt, cur.wilt);
+      gl.uniform1f(starLoc.uShiftX, cur.offsetX);
+      gl.uniform1f(starLoc.uShiftY, cur.offsetY);
       gl.drawArrays(gl.POINTS, 0, starBuf.n);
+
+      // Pale silver-lavender stardust drifting down from bowed petals (friends)
+      if (cur.wilt > 0.02) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, fallBuf.b);
+        gl.vertexAttribPointer(starLoc.aStarPos, 3, gl.FLOAT, false, 24, 0);
+        gl.vertexAttribPointer(starLoc.aStarMeta, 3, gl.FLOAT, false, 24, 12);
+        gl.uniform1f(starLoc.uFall, 1.0);
+        gl.drawArrays(gl.POINTS, 0, fallBuf.n);
+      }
 
       // Pass 2: 3D Point-Lines Lily Bouquet
       disableAllAttribs();
@@ -1157,7 +1266,9 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.depthFunc(gl.LEQUAL);
 
       gl.uniformMatrix3fv(U.uR, false, R);
-      gl.uniform1f(U.uT, t);
+      gl.uniform1f(U.uT, tw);
+      gl.uniform1f(U.uWilt, cur.wilt);
+      gl.uniform1f(U.uGlowPass, 0.0);
       gl.uniform1f(U.uAsp, asp);
       const baseF = Math.min(6 / 2.08, (6 * asp) / 1.85);
       gl.uniform1f(U.uF, isDesktop ? baseF * 0.94 : baseF * 0.88);
@@ -1177,16 +1288,25 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       bindLilyBuf(B.pts);
       gl.drawArrays(gl.POINTS, 0, B.pts.n);
 
+      // 2A'. Soft additive luminous aura on foliage and petal rims
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+      gl.uniform1f(U.uGlowPass, 1.0);
+      gl.uniform1f(U.uAlpha, 0.05);
+      gl.drawArrays(gl.POINTS, 0, B.pts.n);
+      gl.uniform1f(U.uGlowPass, 0.0);
+
       // 2B. Airy edge-faded gossamer connecting lines + shimmering petal cilia
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       gl.uniform1f(U.uIsPoint, 0.0);
-      gl.uniform1f(U.uAlpha, 0.16);
+      gl.uniform1f(U.uAlpha, 0.24);
       bindLilyBuf(B.conn);
       gl.drawArrays(gl.LINES, 0, B.conn.n);
 
-      gl.uniform1f(U.uAlpha, 0.72);
+      gl.uniform1f(U.uAlpha, 0.92);
       gl.uniform1f(U.uBias, 0.004);
       bindLilyBuf(B.hair);
       gl.drawArrays(gl.LINES, 0, B.hair.n);
@@ -1203,6 +1323,7 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       window.removeEventListener('pointercancel', onPointerUp);
       gl.deleteBuffer(bgBuf.b);
       gl.deleteBuffer(starBuf.b);
+      gl.deleteBuffer(fallBuf.b);
       gl.deleteBuffer(B.pts.b);
       gl.deleteBuffer(B.hair.b);
       gl.deleteBuffer(B.conn.b);
