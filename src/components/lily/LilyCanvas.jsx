@@ -30,7 +30,7 @@ let cachedGeometry = null;
  *   2.00 = Gossamer connecting lines (CONN)
  */
 function getOrBuildLilyGeometry(isCompactDevice) {
-  const tierKey = isCompactDevice ? 'compact-v4' : 'full-v4';
+  const tierKey = isCompactDevice ? 'compact-v5' : 'full-v5';
   if (cachedGeometry && cachedGeometry.tierKey === tierKey) {
     return cachedGeometry;
   }
@@ -66,6 +66,7 @@ function getOrBuildLilyGeometry(isCompactDevice) {
   const HAIR = [];
   const CONN = [];
   const surfSamples = [];
+  const blossomSpawns = [];
 
   // 12 floats per vertex: pos(3), col(3), vec(3), seed(1), tipFlag(1), zone(1)
   const put = (arr, p, c, v, seed, flag, zone) => {
@@ -242,6 +243,9 @@ function getOrBuildLilyGeometry(isCompactDevice) {
 
       put(PTS, W, c, meta, rand(), 0, ptsZone);
       if (i % 14 === 0) surfSamples.push(W);
+      if ((mode === 'lily' && u > 0.32 && i % 26 === 0) || (mode === 'wilt' && u > 0.42 && i % 40 === 0)) {
+        blossomSpawns.push(W);
+      }
     }
 
     for (let i = 0; i < nHair; i += 1) {
@@ -333,7 +337,9 @@ function getOrBuildLilyGeometry(isCompactDevice) {
         );
         const c = pist ? [0.46, 0.62, 0.30] : mix3([0.65, 0.28, 0.08], [0.96, 0.62, 0.22], rand());
         const headShade = 0.92 + 0.16 * ((s + 1.0) * 0.5);
-        put(PTS, fr.pt(p), c, [1.0, pist ? 1.0 : 0.5, headShade], rand(), 0, 0.4);
+        const wHead = fr.pt(p);
+        put(PTS, wHead, c, [1.0, pist ? 1.0 : 0.5, headShade], rand(), 0, 0.4);
+        if (!pist && k % 24 === 0) blossomSpawns.push(wHead);
       }
     }
   };
@@ -488,31 +494,102 @@ function getOrBuildLilyGeometry(isCompactDevice) {
     made += 1;
   }
 
-  // 180 distant twinkling champagne-gold & warm ivory stardust motes for midnight continuity
-  const starCount = 180;
+  // 220 crisp twinkling distant stars across the midnight sky
+  const starCount = 220;
   const starArr = new Float32Array(starCount * 6);
   for (let i = 0; i < starCount; i += 1) {
     const idx = i * 6;
-    starArr[idx] = rnd(-3.8, 3.8);
-    starArr[idx + 1] = rnd(-2.6, 2.6);
-    starArr[idx + 2] = rnd(-2.6, -0.5);
-    starArr[idx + 3] = rnd(1.3, 3.2);
+    starArr[idx] = rnd(-4.2, 4.2);
+    starArr[idx + 1] = rnd(-2.8, 2.8);
+    starArr[idx + 2] = rnd(-2.8, -0.4);
+    starArr[idx + 3] = rnd(1.2, 2.5);
     starArr[idx + 4] = rnd(0, TAU);
-    starArr[idx + 5] = rand() < 0.7 ? rnd(0.68, 1.0) : rnd(0.0, 0.25);
+    starArr[idx + 5] = rand() < 0.65 ? rnd(0.55, 1.0) : rnd(0.0, 0.30);
   }
 
-  // 72 tiny slow-falling silver-lavender motes descending gently from wilted petals ('friends')
-  const fallCount = 72;
-  const fallArr = new Float32Array(fallCount * 6);
-  for (let i = 0; i < fallCount; i += 1) {
+  // 22 dreamy out-of-focus bokeh fireflies drifting lazily in background depth
+  const bokehCount = 22;
+  const bokehArr = new Float32Array(bokehCount * 6);
+  for (let i = 0; i < bokehCount; i += 1) {
     const idx = i * 6;
-    fallArr[idx] = rnd(-1.15, 1.15);
-    fallArr[idx + 1] = rnd(-0.15, 0.95);
-    fallArr[idx + 2] = rnd(-0.2, 0.3);
-    fallArr[idx + 3] = rnd(1.3, 2.6);
-    fallArr[idx + 4] = rnd(0, TAU);
-    fallArr[idx + 5] = rnd(0.0, 1.0);
+    bokehArr[idx] = rnd(-3.4, 3.4);
+    bokehArr[idx + 1] = rnd(-2.3, 2.3);
+    bokehArr[idx + 2] = rnd(-2.7, -0.75);
+    bokehArr[idx + 3] = rnd(18.0, 54.0);
+    bokehArr[idx + 4] = rnd(0, TAU);
+    bokehArr[idx + 5] = rnd(0.09, 0.21); // individual peak bokeh alpha
   }
+
+  // Helper to sample real 3D lily blossom / petal-tip / stamen spawn coordinates
+  const pickBlossom = () =>
+    blossomSpawns.length > 0
+      ? blossomSpawns[(rand() * blossomSpawns.length) | 0]
+      : [rnd(-0.8, 0.8), rnd(-0.6, 0.9), rnd(-0.1, 0.3)];
+
+  const QUAD_CORNERS = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, -1],
+    [1, 1],
+    [-1, 1],
+  ];
+
+  // Build tapered silk strand quad geometry (11 floats/vert: spawn3, meta4, style2, corner2)
+  const buildStrands = (count, isWiltMode) => {
+    const arr = new Float32Array(count * 6 * 11);
+    let o = 0;
+    for (let i = 0; i < count; i += 1) {
+      const sp = pickBlossom();
+      const phase = rand();
+      const speed = isWiltMode ? rnd(0.075, 0.145) : rnd(0.09, 0.17);
+      const lenPx = isWiltMode ? rnd(9.0, 22.0) : rnd(8.0, 15.0);
+      const swayAmp = isWiltMode ? rnd(0.14, 0.34) : rnd(0.08, 0.20);
+      const peakAlpha = isWiltMode ? rnd(0.55, 0.88) : rnd(0.45, 0.76);
+      const colorVar = rand();
+      for (let c = 0; c < 6; c += 1) {
+        arr[o++] = sp[0];
+        arr[o++] = sp[1];
+        arr[o++] = sp[2];
+        arr[o++] = phase;
+        arr[o++] = speed;
+        arr[o++] = lenPx;
+        arr[o++] = swayAmp;
+        arr[o++] = peakAlpha;
+        arr[o++] = colorVar;
+        arr[o++] = QUAD_CORNERS[c][0];
+        arr[o++] = QUAD_CORNERS[c][1];
+      }
+    }
+    return { arr, vertCount: count * 6 };
+  };
+
+  // Build detached pollen spark / moonlight mist mote geometry (9 floats/vert: spawn3, meta4, style2)
+  const buildMotes = (count, isWiltMode) => {
+    const arr = new Float32Array(count * 9);
+    let o = 0;
+    for (let i = 0; i < count; i += 1) {
+      const sp = pickBlossom();
+      arr[o++] = sp[0];
+      arr[o++] = sp[1];
+      arr[o++] = sp[2];
+      arr[o++] = rand(); // phase
+      arr[o++] = isWiltMode ? rnd(0.068, 0.14) : rnd(0.085, 0.165); // speed
+      arr[o++] = isWiltMode ? rnd(2.0, 5.0) : rnd(2.2, 5.0); // sizePx
+      arr[o++] = isWiltMode ? rnd(0.12, 0.30) : rnd(0.08, 0.20); // swayAmp
+      arr[o++] = isWiltMode ? rnd(0.35, 0.70) : rnd(0.42, 0.78); // peakAlpha
+      arr[o++] = rand(); // colorVar
+    }
+    return { arr, count };
+  };
+
+  // Living Radiant Bloom (waiting / yes / booking): 45 rising silk wisps + 80 pollen sparks = 125
+  const bloomStrands = buildStrands(45, false);
+  const bloomMotes = buildMotes(80, false);
+
+  // Deep Melancholic Shedding (friends): 115 tapered falling "reshe" strands + 145 moonlight mist motes = 260
+  const wiltStrands = buildStrands(115, true);
+  const wiltMotes = buildMotes(145, true);
 
   cachedGeometry = {
     tierKey,
@@ -524,8 +601,16 @@ function getOrBuildLilyGeometry(isCompactDevice) {
     connCount: CONN.length / 12,
     starArr,
     starCount,
-    fallArr,
-    fallCount,
+    bokehArr,
+    bokehCount,
+    bloomStrandArr: bloomStrands.arr,
+    bloomStrandCount: bloomStrands.vertCount,
+    bloomMoteArr: bloomMotes.arr,
+    bloomMoteCount: bloomMotes.count,
+    wiltStrandArr: wiltStrands.arr,
+    wiltStrandCount: wiltStrands.vertCount,
+    wiltMoteArr: wiltMotes.arr,
+    wiltMoteCount: wiltMotes.count,
   };
   return cachedGeometry;
 }
@@ -552,15 +637,15 @@ void main() {
   vec2 d = vUv - uCenter;
   d.x *= max(uAsp * 0.62, 0.75);
   float dist = length(d);
-  float breath = 0.94 + 0.06 * sin(uT * 0.45);
-  float glow = exp(-dist * dist * 1.45) * breath;
+  float breath = 0.94 + 0.06 * sin(uT * 0.42);
+  float glow = exp(-dist * dist * 1.50) * breath;
 
-  // Outer edges: #05030B -> Subtle center breath: #0C0616
-  vec3 outerCol = vec3(0.0196, 0.0118, 0.0431);
-  vec3 centerBase = vec3(0.0471, 0.0235, 0.0863);
-  vec3 royalTint = vec3(0.008, 0.001, 0.002) * uRoyalMix;
-  vec3 friendTint = vec3(-0.003, 0.001, 0.007) * uFriendsMix;
-  vec3 centerCol = centerBase + royalTint + friendTint;
+  // Outer edges: #040309 -> Mood-reactive velvet breath behind bouquet
+  vec3 outerCol = vec3(0.0157, 0.0118, 0.0353);
+  vec3 waitCenter = vec3(0.0902, 0.0353, 0.1137);   // #17091D soft twilight plum
+  vec3 royalCenter = vec3(0.1333, 0.0275, 0.0784);  // #220714 deep royal ruby-plum
+  vec3 friendCenter = vec3(0.0431, 0.0549, 0.1255); // #0B0E20 quiet midnight indigo
+  vec3 centerCol = mix(mix(waitCenter, royalCenter, uRoyalMix), friendCenter, uFriendsMix);
 
   vec3 col = mix(outerCol, centerCol, clamp(glow, 0.0, 1.0));
   gl_FragColor = vec4(col, 1.0);
@@ -569,82 +654,362 @@ void main() {
 
 const STAR_VERTEX_SHADER_SRC = `
 attribute vec3 aStarPos;
-attribute vec3 aStarMeta; // x = size, y = phase, z = goldMix
+attribute vec3 aStarMeta; // x = size, y = phase, z = goldMix (stars) or peakAlpha (bokeh)
 
 uniform float uT;
 uniform float uAsp;
 uniform float uDpr;
 uniform float uParallaxX;
 uniform float uParallaxY;
-uniform float uFall;
-uniform float uWilt;
-uniform float uShiftX;
-uniform float uShiftY;
+uniform float uMode; // 0.0 = twinkling distant stars, 1.0 = dreamy out-of-focus bokeh fireflies
+uniform float uRoyalMix;
+uniform float uFriendsMix;
+uniform float uIsDesktop;
 
 varying float vAlpha;
-varying float vGoldMix;
-varying float vFall;
+varying vec3 vCol;
+varying float vMode;
 
 void main() {
   float ph = aStarMeta.y;
-  vFall = uFall;
-  if (uFall > 0.5) {
-    if (uWilt < 0.02) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      gl_PointSize = 0.0;
-      vAlpha = 0.0;
-      vGoldMix = 0.0;
-      return;
-    }
-    float speed = 0.045 + 0.018 * aStarMeta.x;
-    float cyc = fract(uT * speed + ph * 0.159155);
-    float driftX = sin(uT * 0.35 + ph * 2.1) * 0.025;
-    float ndcX = uShiftX + (aStarPos.x * 0.24) / max(uAsp * 0.58, 0.65) + driftX;
-    float ndcY = uShiftY + aStarPos.y * 0.45 + 0.28 - cyc * 1.15;
-    gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-    gl_PointSize = aStarMeta.x * uDpr * (0.85 + 0.2 * sin(uT * 1.4 + ph));
-    vAlpha = uWilt * 0.52 * sin(cyc * 3.14159265);
-    vGoldMix = aStarMeta.z;
-    return;
-  }
+  vMode = uMode;
 
   vec3 p = aStarPos;
-  p.x += sin(uT * 0.14 + ph) * 0.08 + uParallaxX * (0.28 + 0.08 * p.z);
-  p.y += cos(uT * 0.11 + ph * 1.3) * 0.07 + uParallaxY * (0.22 + 0.06 * p.z);
+  if (uMode > 0.5) {
+    // Lazy drifting bokeh fireflies in background depth
+    p.x += sin(uT * 0.11 + ph) * 0.18 + uParallaxX * (0.36 + 0.08 * p.z);
+    p.y += cos(uT * 0.09 + ph * 1.37) * 0.14 + uParallaxY * (0.28 + 0.06 * p.z);
+  } else {
+    p.x += sin(uT * 0.08 + ph) * 0.04 + uParallaxX * (0.18 + 0.05 * p.z);
+    p.y += cos(uT * 0.07 + ph * 1.3) * 0.04 + uParallaxY * (0.15 + 0.04 * p.z);
+  }
 
   float depth = 4.6 - p.z;
   float ndcX = (p.x * 1.15) / (depth * max(uAsp * 0.56, 0.62));
   float ndcY = (p.y * 1.15) / depth;
-
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-  float twinkle = 0.5 + 0.5 * sin(uT * (0.75 + 0.35 * sin(ph)) + ph * 3.1);
-  gl_PointSize = aStarMeta.x * uDpr * (0.85 + 0.28 * twinkle);
-  vAlpha = 0.12 + 0.34 * twinkle * twinkle;
-  vGoldMix = aStarMeta.z;
+
+  // Keep stars and bokeh slightly dimmer behind the right-side card on desktop for razor-sharp UI contrast
+  float cardDim = mix(1.0, mix(1.0, 0.45, smoothstep(0.04, 0.36, ndcX)), uIsDesktop);
+
+  if (uMode > 0.5) {
+    float pulse = 0.78 + 0.22 * sin(uT * 0.52 + ph * 2.3);
+    gl_PointSize = min(128.0, aStarMeta.x * uDpr * (0.94 + 0.08 * sin(uT * 0.38 + ph)));
+    vAlpha = aStarMeta.z * pulse * cardDim * mix(1.0, 0.80, uFriendsMix);
+
+    vec3 waitBokeh = mix(vec3(0.945, 0.735, 0.790), vec3(0.953, 0.812, 0.627), fract(ph * 1.73));
+    vec3 royalBokeh = vec3(0.961, 0.788, 0.482); // #F5C97B warm champagne-gold
+    vec3 friendBokeh = vec3(0.722, 0.769, 0.910); // #B8C4E8 cool moonlight-silver
+    vCol = mix(mix(waitBokeh, royalBokeh, uRoyalMix), friendBokeh, uFriendsMix);
+  } else {
+    float twinkle = 0.5 + 0.5 * sin(uT * (0.78 + 0.42 * sin(ph * 1.9)) + ph * 3.1);
+    gl_PointSize = aStarMeta.x * uDpr * (0.85 + 0.25 * twinkle);
+    vAlpha = (0.30 + 0.50 * twinkle * twinkle) * cardDim;
+
+    vec3 ivory = vec3(0.980, 0.949, 0.902);
+    vec3 gold = vec3(0.965, 0.855, 0.695);
+    vec3 cool = vec3(0.840, 0.885, 0.990);
+    vec3 warmStar = mix(ivory, gold, aStarMeta.z);
+    vCol = mix(warmStar, mix(ivory, cool, 0.65), uFriendsMix * 0.75);
+  }
 }
 `;
 
 const STAR_FRAGMENT_SHADER_SRC = `
 precision mediump float;
 varying float vAlpha;
-varying float vGoldMix;
-varying float vFall;
+varying vec3 vCol;
+varying float vMode;
 
 void main() {
   vec2 d = gl_PointCoord - 0.5;
   float r2 = dot(d, d);
   if (r2 > 0.25) discard;
-  float falloff = exp(-r2 * 15.0) * (1.0 - smoothstep(0.16, 0.25, r2));
 
-  // Soft ivory #FAF2E6 mixed with champagne-gold #F2CFA0 (or pale silver-lavender for falling wilt motes)
-  vec3 ivory = vec3(0.980, 0.949, 0.902);
-  vec3 gold = vec3(0.949, 0.812, 0.627);
-  vec3 col = mix(ivory, gold, vGoldMix);
-  if (vFall > 0.5) {
-    col = mix(vec3(0.84, 0.82, 1.00), vec3(0.95, 0.93, 1.00), vGoldMix);
+  float falloff;
+  if (vMode > 0.5) {
+    // Dreamy soft out-of-focus bokeh lens orb
+    float disc = 1.0 - smoothstep(0.03, 0.25, r2);
+    float innerSoft = exp(-r2 * 5.2);
+    falloff = disc * (0.55 * innerSoft + 0.45 * disc);
+  } else {
+    // Crisp tiny distant starlight
+    falloff = exp(-r2 * 22.0) * (1.0 - smoothstep(0.14, 0.25, r2));
   }
 
-  gl_FragColor = vec4(col, vAlpha * falloff);
+  gl_FragColor = vec4(vCol, vAlpha * falloff);
+}
+`;
+
+// Tapered silk strands ("Reshe"): velocity-aligned feathered glowing wisps detaching from the 3D lily blossoms
+const RESHE_VERTEX_SHADER_SRC = `
+attribute vec3 aSpawn;
+attribute vec4 aMeta;  // x = phase, y = speed, z = lengthPx, w = swayAmp
+attribute vec2 aStyle; // x = peakAlpha, y = colorVar
+attribute vec2 aCorner;
+
+uniform mat3 uR;
+uniform float uT;
+uniform float uF;
+uniform float uAsp;
+uniform float uDpr;
+uniform vec2 uRes;
+uniform float uOffsetX;
+uniform float uOffsetY;
+uniform float uRoyalMix;
+uniform float uWilt;
+uniform float uIsWiltLayer;
+
+varying vec2 vQuad;
+varying vec3 vCol;
+varying float vAlpha;
+
+vec3 applyLilyWilt(vec3 basePos, float wilt) {
+  vec3 p = basePos;
+  if (wilt > 0.001) {
+    vec3 fc0 = vec3(-0.52, 0.80, 0.0);
+    vec3 fc1 = vec3(0.52, 0.18, 0.28);
+    vec3 fc2 = vec3(-0.60, -0.85, 0.12);
+    vec3 fc = fc0;
+    float bestD = length(basePos - fc0);
+    float d1 = length(basePos - fc1);
+    if (d1 < bestD) { bestD = d1; fc = fc1; }
+    float d2 = length(basePos - fc2);
+    if (d2 < bestD) { bestD = d2; fc = fc2; }
+    float tipRad = clamp(bestD / 1.15, 0.0, 1.0);
+    float tipCurl = tipRad * tipRad;
+    p += (fc - basePos) * (0.20 * tipCurl * wilt);
+    p.y -= 0.26 * tipCurl * wilt;
+    p.z += 0.10 * tipCurl * wilt;
+
+    float dyRoot = max(0.0, p.y + 2.40);
+    float hNorm = clamp(dyRoot / 3.90, 0.0, 1.0);
+    float hQuad = hNorm * hNorm;
+    float pitch = wilt * hQuad * 0.34;
+    float cp = cos(pitch);
+    float sp = sin(pitch);
+    float dzRoot = p.z + 0.35;
+    p.y = -2.40 + (dyRoot * cp - dzRoot * sp) - wilt * hQuad * 0.40;
+    p.z = -0.35 + (dyRoot * sp + dzRoot * cp);
+  }
+  return p;
+}
+
+vec3 evalResheWorld(vec3 spawn, vec4 meta, float life) {
+  vec3 p = applyLilyWilt(spawn, uWilt);
+  float ph = meta.x;
+  float swayAmp = meta.w;
+  if (uIsWiltLayer > 0.5) {
+    // Mournful downward fall with slow feather-like horizontal sinusoidal sway
+    float dropDist = 1.45 + 0.90 * fract(ph * 7.13);
+    float swayFreq = 4.2 + 2.6 * fract(ph * 13.7);
+    float breeze = (fract(ph * 19.3) - 0.5) * 0.22;
+    p.x += sin(life * swayFreq + ph * 6.2831853) * swayAmp * smoothstep(0.0, 0.22, life) + breeze * life;
+    p.y -= life * dropDist;
+    p.z += 0.14 * life + cos(life * swayFreq * 0.72 + ph * 9.42) * (swayAmp * 0.35);
+  } else {
+    // Living bloom: gentle outward and upward drift in a warm breeze
+    float riseDist = 0.80 + 0.65 * fract(ph * 5.31);
+    vec2 radOut = normalize(vec2(spawn.x, spawn.y + 0.15) + vec2(0.001, 0.002));
+    p.x += radOut.x * life * 0.36 + sin(life * 4.4 + ph * 6.2831853) * swayAmp;
+    p.y += life * riseDist;
+    p.z += 0.12 * life + cos(life * 3.6 + ph * 6.2831853) * (swayAmp * 0.40);
+  }
+  return p;
+}
+
+vec2 projectNdc(vec3 p) {
+  vec3 q = uR * p;
+  float w = max(1.2, 6.0 - q.z);
+  return vec2((q.x * uF / uAsp) / w + uOffsetX, ((q.y + 0.20) * uF) / w + uOffsetY);
+}
+
+void main() {
+  float modeVis = uIsWiltLayer > 0.5
+    ? smoothstep(0.18, 0.92, uWilt)
+    : (1.0 - smoothstep(0.18, 0.85, uWilt));
+
+  if (modeVis < 0.01) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vQuad = vec2(0.0);
+    vCol = vec3(0.0);
+    vAlpha = 0.0;
+    return;
+  }
+
+  float life = fract(uT * aMeta.y + aMeta.x);
+  vec3 p0 = evalResheWorld(aSpawn, aMeta, life);
+  vec3 p1 = evalResheWorld(aSpawn, aMeta, min(0.999, life + 0.016));
+  vec2 ndc0 = projectNdc(p0);
+  vec2 ndc1 = projectNdc(p1);
+
+  vec2 velPx = (ndc1 - ndc0) * uRes;
+  vec2 dir = normalize(velPx + vec2(0.0, uIsWiltLayer > 0.5 ? -0.001 : 0.001));
+  vec2 perp = vec2(-dir.y, dir.x);
+
+  float halfLenPx = aMeta.z * 0.5 * uDpr * (0.85 + 0.25 * sin(life * 3.14159265));
+  float halfWidPx = mix(1.45, 2.35, fract(aMeta.x * 11.3)) * uDpr;
+  vec2 offNdc = (dir * (aCorner.x * halfLenPx) + perp * (aCorner.y * halfWidPx)) * (2.0 / uRes);
+
+  gl_Position = vec4(ndc0 + offNdc, 0.0, 1.0);
+  vQuad = aCorner;
+
+  float env = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.58, 1.0, life));
+  if (uIsWiltLayer > 0.5) {
+    // 2-Stage Emotional Gradient: frosted pearl-lavender (#F2E8FF -> #CBB2EC) -> fading moonlight silver-blue (#9BB6E6)
+    vec3 birthLav = mix(vec3(0.949, 0.910, 1.000), vec3(0.796, 0.698, 0.925), aStyle.y);
+    vec3 fadeBlue = vec3(0.608, 0.714, 0.902);
+    vCol = mix(birthLav, fadeBlue, smoothstep(0.18, 0.86, life)) * (1.0 - 0.30 * life);
+  } else {
+    // Warm champagne-gold (#FFE0A3) & soft ruby-blush (#FF7A9C)
+    vec3 warmGold = vec3(1.000, 0.878, 0.639);
+    vec3 rubyBlush = mix(vec3(0.975, 0.720, 0.835), vec3(1.000, 0.478, 0.612), uRoyalMix);
+    vCol = mix(warmGold, rubyBlush, smoothstep(0.32, 0.85, aStyle.y));
+  }
+
+  vAlpha = aStyle.x * env * modeVis;
+}
+`;
+
+const RESHE_FRAGMENT_SHADER_SRC = `
+precision mediump float;
+varying vec2 vQuad;
+varying vec3 vCol;
+varying float vAlpha;
+
+void main() {
+  // Feathered tapered silk strand ("resha"): pointed glowing tips + silky luminous core
+  float along = 1.0 - smoothstep(0.04, 1.0, abs(vQuad.x));
+  float pinch = mix(0.20, 1.0, pow(max(0.0, 1.0 - vQuad.x * vQuad.x), 0.72));
+  float yNorm = vQuad.y / max(pinch, 0.12);
+  float across = exp(-yNorm * yNorm * 3.6) * (1.0 - smoothstep(0.62, 1.0, abs(vQuad.y)));
+  float shape = along * across;
+  float a = vAlpha * shape;
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(vCol, a);
+}
+`;
+
+// Detached glowing pollen sparks (rising on bloom) & fine moonlight mist/dew motes (falling on wilt)
+const MOTE_VERTEX_SHADER_SRC = `
+attribute vec3 aSpawn;
+attribute vec4 aMeta;  // x = phase, y = speed, z = sizePx, w = swayAmp
+attribute vec2 aStyle; // x = peakAlpha, y = colorVar
+
+uniform mat3 uR;
+uniform float uT;
+uniform float uF;
+uniform float uAsp;
+uniform float uDpr;
+uniform float uOffsetX;
+uniform float uOffsetY;
+uniform float uRoyalMix;
+uniform float uWilt;
+uniform float uIsWiltLayer;
+
+varying vec3 vCol;
+varying float vAlpha;
+
+vec3 applyLilyWilt(vec3 basePos, float wilt) {
+  vec3 p = basePos;
+  if (wilt > 0.001) {
+    vec3 fc0 = vec3(-0.52, 0.80, 0.0);
+    vec3 fc1 = vec3(0.52, 0.18, 0.28);
+    vec3 fc2 = vec3(-0.60, -0.85, 0.12);
+    vec3 fc = fc0;
+    float bestD = length(basePos - fc0);
+    float d1 = length(basePos - fc1);
+    if (d1 < bestD) { bestD = d1; fc = fc1; }
+    float d2 = length(basePos - fc2);
+    if (d2 < bestD) { bestD = d2; fc = fc2; }
+    float tipRad = clamp(bestD / 1.15, 0.0, 1.0);
+    float tipCurl = tipRad * tipRad;
+    p += (fc - basePos) * (0.20 * tipCurl * wilt);
+    p.y -= 0.26 * tipCurl * wilt;
+    p.z += 0.10 * tipCurl * wilt;
+
+    float dyRoot = max(0.0, p.y + 2.40);
+    float hNorm = clamp(dyRoot / 3.90, 0.0, 1.0);
+    float hQuad = hNorm * hNorm;
+    float pitch = wilt * hQuad * 0.34;
+    float cp = cos(pitch);
+    float sp = sin(pitch);
+    float dzRoot = p.z + 0.35;
+    p.y = -2.40 + (dyRoot * cp - dzRoot * sp) - wilt * hQuad * 0.40;
+    p.z = -0.35 + (dyRoot * sp + dzRoot * cp);
+  }
+  return p;
+}
+
+void main() {
+  float modeVis = uIsWiltLayer > 0.5
+    ? smoothstep(0.18, 0.92, uWilt)
+    : (1.0 - smoothstep(0.18, 0.85, uWilt));
+
+  if (modeVis < 0.01) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    vCol = vec3(0.0);
+    vAlpha = 0.0;
+    return;
+  }
+
+  float ph = aMeta.x;
+  float life = fract(uT * aMeta.y + ph);
+  vec3 p = applyLilyWilt(aSpawn, uWilt);
+
+  if (uIsWiltLayer > 0.5) {
+    float dropDist = 1.40 + 0.95 * fract(ph * 9.17);
+    float swayFreq = 3.8 + 2.2 * fract(ph * 11.9);
+    float breeze = (fract(ph * 17.3) - 0.5) * 0.26;
+    p.x += sin(life * swayFreq + ph * 6.2831853) * aMeta.w * smoothstep(0.0, 0.25, life) + breeze * life;
+    p.y -= life * dropDist;
+    p.z += 0.10 * life + cos(life * swayFreq * 0.8 + ph * 6.2831853) * (aMeta.w * 0.32);
+  } else {
+    float riseDist = 0.85 + 0.70 * fract(ph * 6.41);
+    vec2 radOut = normalize(vec2(aSpawn.x, aSpawn.y + 0.15) + vec2(0.001, 0.002));
+    p.x += radOut.x * life * 0.42 + sin(life * 4.2 + ph * 6.2831853) * aMeta.w;
+    p.y += life * riseDist;
+    p.z += 0.12 * life + cos(life * 3.4 + ph * 6.2831853) * (aMeta.w * 0.38);
+  }
+
+  vec3 q = uR * p;
+  float w = max(1.2, 6.0 - q.z);
+  float ndcX = (q.x * uF / uAsp) / w + uOffsetX;
+  float ndcY = ((q.y + 0.20) * uF) / w + uOffsetY;
+  gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
+
+  float shimmer = 0.80 + 0.25 * sin(uT * 2.4 + ph * 18.0);
+  gl_PointSize = aMeta.z * uDpr * shimmer;
+
+  float env = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.56, 1.0, life));
+  if (uIsWiltLayer > 0.5) {
+    vec3 birthLav = mix(vec3(0.949, 0.910, 1.000), vec3(0.796, 0.698, 0.925), aStyle.y);
+    vec3 fadeBlue = vec3(0.608, 0.714, 0.902);
+    vCol = mix(birthLav, fadeBlue, smoothstep(0.18, 0.86, life)) * (1.0 - 0.32 * life);
+  } else {
+    vec3 warmGold = vec3(1.000, 0.878, 0.639);
+    vec3 rubyBlush = mix(vec3(0.975, 0.720, 0.835), vec3(1.000, 0.478, 0.612), uRoyalMix);
+    vCol = mix(warmGold, rubyBlush, smoothstep(0.35, 0.85, aStyle.y));
+  }
+
+  vAlpha = aStyle.x * env * modeVis;
+}
+`;
+
+const MOTE_FRAGMENT_SHADER_SRC = `
+precision mediump float;
+varying vec3 vCol;
+varying float vAlpha;
+
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float r2 = dot(d, d);
+  if (r2 > 0.25) discard;
+  float falloff = exp(-r2 * 14.0) * (1.0 - smoothstep(0.15, 0.25, r2));
+  float a = vAlpha * falloff;
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(vCol, a);
 }
 `;
 
@@ -1033,6 +1398,8 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
     const bgP = createProgram(BG_VERTEX_SHADER_SRC, BG_FRAGMENT_SHADER_SRC);
     const starP = createProgram(STAR_VERTEX_SHADER_SRC, STAR_FRAGMENT_SHADER_SRC);
     const lilyP = createProgram(VERTEX_SHADER_SRC, FRAGMENT_SHADER_SRC);
+    const resheP = createProgram(RESHE_VERTEX_SHADER_SRC, RESHE_FRAGMENT_SHADER_SRC);
+    const moteP = createProgram(MOTE_VERTEX_SHADER_SRC, MOTE_FRAGMENT_SHADER_SRC);
 
     const bgLoc = {
       aQuad: gl.getAttribLocation(bgP.prog, 'aQuad'),
@@ -1051,10 +1418,44 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       uDpr: gl.getUniformLocation(starP.prog, 'uDpr'),
       uParallaxX: gl.getUniformLocation(starP.prog, 'uParallaxX'),
       uParallaxY: gl.getUniformLocation(starP.prog, 'uParallaxY'),
-      uFall: gl.getUniformLocation(starP.prog, 'uFall'),
-      uWilt: gl.getUniformLocation(starP.prog, 'uWilt'),
-      uShiftX: gl.getUniformLocation(starP.prog, 'uShiftX'),
-      uShiftY: gl.getUniformLocation(starP.prog, 'uShiftY'),
+      uMode: gl.getUniformLocation(starP.prog, 'uMode'),
+      uRoyalMix: gl.getUniformLocation(starP.prog, 'uRoyalMix'),
+      uFriendsMix: gl.getUniformLocation(starP.prog, 'uFriendsMix'),
+      uIsDesktop: gl.getUniformLocation(starP.prog, 'uIsDesktop'),
+    };
+
+    const resheLoc = {
+      aSpawn: gl.getAttribLocation(resheP.prog, 'aSpawn'),
+      aMeta: gl.getAttribLocation(resheP.prog, 'aMeta'),
+      aStyle: gl.getAttribLocation(resheP.prog, 'aStyle'),
+      aCorner: gl.getAttribLocation(resheP.prog, 'aCorner'),
+      uR: gl.getUniformLocation(resheP.prog, 'uR'),
+      uT: gl.getUniformLocation(resheP.prog, 'uT'),
+      uF: gl.getUniformLocation(resheP.prog, 'uF'),
+      uAsp: gl.getUniformLocation(resheP.prog, 'uAsp'),
+      uDpr: gl.getUniformLocation(resheP.prog, 'uDpr'),
+      uRes: gl.getUniformLocation(resheP.prog, 'uRes'),
+      uOffsetX: gl.getUniformLocation(resheP.prog, 'uOffsetX'),
+      uOffsetY: gl.getUniformLocation(resheP.prog, 'uOffsetY'),
+      uRoyalMix: gl.getUniformLocation(resheP.prog, 'uRoyalMix'),
+      uWilt: gl.getUniformLocation(resheP.prog, 'uWilt'),
+      uIsWiltLayer: gl.getUniformLocation(resheP.prog, 'uIsWiltLayer'),
+    };
+
+    const moteLoc = {
+      aSpawn: gl.getAttribLocation(moteP.prog, 'aSpawn'),
+      aMeta: gl.getAttribLocation(moteP.prog, 'aMeta'),
+      aStyle: gl.getAttribLocation(moteP.prog, 'aStyle'),
+      uR: gl.getUniformLocation(moteP.prog, 'uR'),
+      uT: gl.getUniformLocation(moteP.prog, 'uT'),
+      uF: gl.getUniformLocation(moteP.prog, 'uF'),
+      uAsp: gl.getUniformLocation(moteP.prog, 'uAsp'),
+      uDpr: gl.getUniformLocation(moteP.prog, 'uDpr'),
+      uOffsetX: gl.getUniformLocation(moteP.prog, 'uOffsetX'),
+      uOffsetY: gl.getUniformLocation(moteP.prog, 'uOffsetY'),
+      uRoyalMix: gl.getUniformLocation(moteP.prog, 'uRoyalMix'),
+      uWilt: gl.getUniformLocation(moteP.prog, 'uWilt'),
+      uIsWiltLayer: gl.getUniformLocation(moteP.prog, 'uIsWiltLayer'),
     };
 
     const loc = {
@@ -1097,7 +1498,11 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
 
     const bgBuf = makeBuf(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 4);
     const starBuf = makeBuf(geom.starArr, geom.starCount);
-    const fallBuf = makeBuf(geom.fallArr, geom.fallCount);
+    const bokehBuf = makeBuf(geom.bokehArr, geom.bokehCount);
+    const bloomStrandBuf = makeBuf(geom.bloomStrandArr, geom.bloomStrandCount);
+    const bloomMoteBuf = makeBuf(geom.bloomMoteArr, geom.bloomMoteCount);
+    const wiltStrandBuf = makeBuf(geom.wiltStrandArr, geom.wiltStrandCount);
+    const wiltMoteBuf = makeBuf(geom.wiltMoteArr, geom.wiltMoteCount);
     const B = {
       pts: makeBuf(geom.ptsArr, geom.ptsCount),
       hair: makeBuf(geom.hairArr, geom.hairCount),
@@ -1106,11 +1511,48 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
 
     const disableAllAttribs = () => {
       const indices = new Set(
-        [bgLoc.aQuad, starLoc.aStarPos, starLoc.aStarMeta, loc.aPos, loc.aCol, loc.aVec, loc.aSFZ].filter(
-          (i) => i >= 0
-        )
+        [
+          bgLoc.aQuad,
+          starLoc.aStarPos,
+          starLoc.aStarMeta,
+          loc.aPos,
+          loc.aCol,
+          loc.aVec,
+          loc.aSFZ,
+          resheLoc.aSpawn,
+          resheLoc.aMeta,
+          resheLoc.aStyle,
+          resheLoc.aCorner,
+          moteLoc.aSpawn,
+          moteLoc.aMeta,
+          moteLoc.aStyle,
+        ].filter((i) => i >= 0)
       );
       indices.forEach((i) => gl.disableVertexAttribArray(i));
+    };
+
+    const bindResheBuf = (o) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, o.b);
+      const stride = 44; // 11 floats * 4 bytes
+      gl.enableVertexAttribArray(resheLoc.aSpawn);
+      gl.vertexAttribPointer(resheLoc.aSpawn, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(resheLoc.aMeta);
+      gl.vertexAttribPointer(resheLoc.aMeta, 4, gl.FLOAT, false, stride, 12);
+      gl.enableVertexAttribArray(resheLoc.aStyle);
+      gl.vertexAttribPointer(resheLoc.aStyle, 2, gl.FLOAT, false, stride, 28);
+      gl.enableVertexAttribArray(resheLoc.aCorner);
+      gl.vertexAttribPointer(resheLoc.aCorner, 2, gl.FLOAT, false, stride, 36);
+    };
+
+    const bindMoteBuf = (o) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, o.b);
+      const stride = 36; // 9 floats * 4 bytes
+      gl.enableVertexAttribArray(moteLoc.aSpawn);
+      gl.vertexAttribPointer(moteLoc.aSpawn, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(moteLoc.aMeta);
+      gl.vertexAttribPointer(moteLoc.aMeta, 4, gl.FLOAT, false, stride, 12);
+      gl.enableVertexAttribArray(moteLoc.aStyle);
+      gl.vertexAttribPointer(moteLoc.aStyle, 2, gl.FLOAT, false, stride, 28);
     };
 
     const bindLilyBuf = (o) => {
@@ -1260,10 +1702,10 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       const asp = canvas.width / Math.max(canvas.height, 1);
 
       gl.depthMask(true);
-      gl.clearColor(0.0196, 0.0118, 0.0431, 1.0);
+      gl.clearColor(0.0157, 0.0118, 0.0353, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // Pass 0: Ultra-subtle midnight-velvet radial vignette (#05030B edges -> #0C0616 breath behind lily)
+      // Pass 0: Soft midnight radial velvet breath (#040309 edges -> mood-reactive center glow behind bouquet)
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.disable(gl.BLEND);
@@ -1272,44 +1714,44 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf.b);
       gl.enableVertexAttribArray(bgLoc.aQuad);
       gl.vertexAttribPointer(bgLoc.aQuad, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform2f(bgLoc.uCenter, cur.offsetX * 0.55, cur.offsetY * 0.40);
+      gl.uniform2f(bgLoc.uCenter, cur.offsetX * 0.85, cur.offsetY * 0.45);
       gl.uniform1f(bgLoc.uAsp, asp);
       gl.uniform1f(bgLoc.uT, t);
       gl.uniform1f(bgLoc.uRoyalMix, cur.royalMix);
       gl.uniform1f(bgLoc.uFriendsMix, cur.friendsMix);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      // Pass 1: 180 subtle slow-twinkling champagne-gold & warm ivory stardust motes
+      // Pass 1: Midnight cosmos — 220 crisp twinkling distant stars + 22 dreamy out-of-focus bokeh fireflies
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       disableAllAttribs();
       gl.useProgram(starP.prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, starBuf.b);
-      gl.enableVertexAttribArray(starLoc.aStarPos);
-      gl.vertexAttribPointer(starLoc.aStarPos, 3, gl.FLOAT, false, 24, 0);
-      gl.enableVertexAttribArray(starLoc.aStarMeta);
-      gl.vertexAttribPointer(starLoc.aStarMeta, 3, gl.FLOAT, false, 24, 12);
       gl.uniform1f(starLoc.uT, t);
       gl.uniform1f(starLoc.uAsp, asp);
       gl.uniform1f(starLoc.uDpr, DPR);
       gl.uniform1f(starLoc.uParallaxX, -ay * 0.32);
       gl.uniform1f(starLoc.uParallaxY, ax * 0.28);
-      gl.uniform1f(starLoc.uFall, 0.0);
-      gl.uniform1f(starLoc.uWilt, cur.wilt);
-      gl.uniform1f(starLoc.uShiftX, cur.offsetX);
-      gl.uniform1f(starLoc.uShiftY, cur.offsetY);
+      gl.uniform1f(starLoc.uRoyalMix, cur.royalMix);
+      gl.uniform1f(starLoc.uFriendsMix, cur.friendsMix);
+      gl.uniform1f(starLoc.uIsDesktop, isDesktop ? 1.0 : 0.0);
+
+      // 1A. 220 twinkling distant stars
+      gl.bindBuffer(gl.ARRAY_BUFFER, starBuf.b);
+      gl.enableVertexAttribArray(starLoc.aStarPos);
+      gl.vertexAttribPointer(starLoc.aStarPos, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(starLoc.aStarMeta);
+      gl.vertexAttribPointer(starLoc.aStarMeta, 3, gl.FLOAT, false, 24, 12);
+      gl.uniform1f(starLoc.uMode, 0.0);
       gl.drawArrays(gl.POINTS, 0, starBuf.n);
 
-      // Slow-falling silver-lavender stardust motes during 'friends' wilt
-      if (cur.wilt > 0.02) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, fallBuf.b);
-        gl.vertexAttribPointer(starLoc.aStarPos, 3, gl.FLOAT, false, 24, 0);
-        gl.vertexAttribPointer(starLoc.aStarMeta, 3, gl.FLOAT, false, 24, 12);
-        gl.uniform1f(starLoc.uFall, 1.0);
-        gl.drawArrays(gl.POINTS, 0, fallBuf.n);
-      }
+      // 1B. 22 out-of-focus bokeh fireflies
+      gl.bindBuffer(gl.ARRAY_BUFFER, bokehBuf.b);
+      gl.vertexAttribPointer(starLoc.aStarPos, 3, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribPointer(starLoc.aStarMeta, 3, gl.FLOAT, false, 24, 12);
+      gl.uniform1f(starLoc.uMode, 1.0);
+      gl.drawArrays(gl.POINTS, 0, bokehBuf.n);
 
-      // Pass 2: 3D Point-Lines Lily Bouquet
+      // Pass 2: 3D Point-Lines Lily Bouquet (100% locked ff24f8d geometry, colors, emerald glow & wilt)
       disableAllAttribs();
       gl.useProgram(lilyP.prog);
       gl.enable(gl.DEPTH_TEST);
@@ -1319,7 +1761,8 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.uniform1f(U.uT, tw);
       gl.uniform1f(U.uAsp, asp);
       const baseF = Math.min(6 / 2.08, (6 * asp) / 1.85);
-      gl.uniform1f(U.uF, isDesktop ? baseF * 0.94 : baseF * 0.88);
+      const curF = isDesktop ? baseF * 0.94 : baseF * 0.88;
+      gl.uniform1f(U.uF, curF);
       gl.uniform1f(U.uPs, Math.max(1.8, (Math.min(canvas.height, canvas.width * 1.2) / 900) * 2.65));
       gl.uniform1f(U.uHair, 1.0 + 0.45 * Math.sin(tw * 0.55));
       gl.uniform1f(U.uOffsetX, cur.offsetX);
@@ -1360,6 +1803,61 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.uniform1f(U.uBias, 0.004);
       bindLilyBuf(B.hair);
       gl.drawArrays(gl.LINES, 0, B.hair.n);
+
+      // Pass 3: Emotional shedding flower "Reshe" (tapered silk strands + pollen/mist motes)
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+      // 3A. Velocity-aligned tapered luminous silk strands ("Reshe")
+      disableAllAttribs();
+      gl.useProgram(resheP.prog);
+      gl.uniformMatrix3fv(resheLoc.uR, false, R);
+      gl.uniform1f(resheLoc.uT, t);
+      gl.uniform1f(resheLoc.uF, curF);
+      gl.uniform1f(resheLoc.uAsp, asp);
+      gl.uniform1f(resheLoc.uDpr, DPR);
+      gl.uniform2f(resheLoc.uRes, canvas.width, canvas.height);
+      gl.uniform1f(resheLoc.uOffsetX, cur.offsetX);
+      gl.uniform1f(resheLoc.uOffsetY, cur.offsetY);
+      gl.uniform1f(resheLoc.uRoyalMix, cur.royalMix);
+      gl.uniform1f(resheLoc.uWilt, cur.wilt);
+
+      if (cur.wilt < 0.88) {
+        gl.uniform1f(resheLoc.uIsWiltLayer, 0.0);
+        bindResheBuf(bloomStrandBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, bloomStrandBuf.n);
+      }
+      if (cur.wilt > 0.16) {
+        gl.uniform1f(resheLoc.uIsWiltLayer, 1.0);
+        bindResheBuf(wiltStrandBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, wiltStrandBuf.n);
+      }
+
+      // 3B. Rising golden pollen sparks (bloom) & falling moonlight mist/dew motes (friends)
+      disableAllAttribs();
+      gl.useProgram(moteP.prog);
+      gl.uniformMatrix3fv(moteLoc.uR, false, R);
+      gl.uniform1f(moteLoc.uT, t);
+      gl.uniform1f(moteLoc.uF, curF);
+      gl.uniform1f(moteLoc.uAsp, asp);
+      gl.uniform1f(moteLoc.uDpr, DPR);
+      gl.uniform1f(moteLoc.uOffsetX, cur.offsetX);
+      gl.uniform1f(moteLoc.uOffsetY, cur.offsetY);
+      gl.uniform1f(moteLoc.uRoyalMix, cur.royalMix);
+      gl.uniform1f(moteLoc.uWilt, cur.wilt);
+
+      if (cur.wilt < 0.88) {
+        gl.uniform1f(moteLoc.uIsWiltLayer, 0.0);
+        bindMoteBuf(bloomMoteBuf);
+        gl.drawArrays(gl.POINTS, 0, bloomMoteBuf.n);
+      }
+      if (cur.wilt > 0.16) {
+        gl.uniform1f(moteLoc.uIsWiltLayer, 1.0);
+        bindMoteBuf(wiltMoteBuf);
+        gl.drawArrays(gl.POINTS, 0, wiltMoteBuf.n);
+      }
     };
 
     rafId = window.requestAnimationFrame(frameLoop);
@@ -1373,7 +1871,11 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       window.removeEventListener('pointercancel', onPointerUp);
       gl.deleteBuffer(bgBuf.b);
       gl.deleteBuffer(starBuf.b);
-      gl.deleteBuffer(fallBuf.b);
+      gl.deleteBuffer(bokehBuf.b);
+      gl.deleteBuffer(bloomStrandBuf.b);
+      gl.deleteBuffer(bloomMoteBuf.b);
+      gl.deleteBuffer(wiltStrandBuf.b);
+      gl.deleteBuffer(wiltMoteBuf.b);
       gl.deleteBuffer(B.pts.b);
       gl.deleteBuffer(B.hair.b);
       gl.deleteBuffer(B.conn.b);
@@ -1386,13 +1888,19 @@ export default function LilyCanvas({ mood = 'waiting', layout = 'question' }) {
       gl.deleteShader(lilyP.vs);
       gl.deleteShader(lilyP.fs);
       gl.deleteProgram(lilyP.prog);
+      gl.deleteShader(resheP.vs);
+      gl.deleteShader(resheP.fs);
+      gl.deleteProgram(resheP.prog);
+      gl.deleteShader(moteP.vs);
+      gl.deleteShader(moteP.fs);
+      gl.deleteProgram(moteP.prog);
     };
   }, []);
 
   return (
     <canvas
       ref={canvasRef}
-      className="fixed inset-0 z-10 block h-full w-full cursor-grab bg-[#05030B]"
+      className="fixed inset-0 z-10 block h-full w-full cursor-grab bg-[#040309]"
       style={{ touchAction: 'none' }}
       aria-hidden="true"
     />
