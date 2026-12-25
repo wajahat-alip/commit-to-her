@@ -16,9 +16,9 @@ export default function PortraitScene({
   lockedTime = null,
 }) {
   const [phase, setPhase] = useState(
-    lockedTime !== null && lockedTime >= 5.0
+    lockedTime !== null && lockedTime >= 4.5
       ? 'ready'
-      : lockedTime !== null && lockedTime >= 1.3
+      : lockedTime !== null && lockedTime >= 1.1
         ? 'pullout'
         : 'opening'
   );
@@ -83,7 +83,7 @@ export default function PortraitScene({
   }, []);
 
   const isRevealReady = phase === 'ready';
-  const isZoomedIn = isRevealReady && currentZoom > 1.2;
+  const isZoomedIn = isRevealReady && currentZoom > 1.18;
   const showBottomCta = isRevealReady && !isZoomedIn;
 
   return (

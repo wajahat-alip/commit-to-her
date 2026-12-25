@@ -1,17 +1,18 @@
 import React, { useEffect, useRef } from 'react';
 import { LOVE_LANGUAGES } from '../../data/loveLanguages';
 
-const DEFAULT_PORTRAIT_ASPECT = 0.75; // Full 3:4 portrait preserving hand on shoulder & upper torso
-const NUM_ROWS = 140;
+const DEFAULT_PORTRAIT_ASPECT = 0.75; // Full natural 3:4 portrait preserving face, hair, hand on shoulder & torso
+const NUM_ROWS = 176; // Ultra-fine crisp typography rows (eliminates chunky horizontal brick look)
 const HERO_FOCAL_U = 0.5;
 const HERO_FOCAL_V = 0.38;
-const PORTRAIT_SCREEN_CENTER_Y = 0.475;
+const PORTRAIT_SCREEN_CENTER_Y = 0.478;
 const PHOTO_SIZE = 1024;
-const PHASE1_END = 1.3;
-const PHASE2_END = 5.4;
-const REVEAL_READY_SEC = 5.0;
-const MACRO_ZOOM = 11.5;
-const CAMERA_FOCAL = 1.18;
+const PHASE1_END = 1.1;
+const PHASE2_END = 4.8;
+const REVEAL_READY_SEC = 4.5;
+const MACRO_ZOOM = 8.5;
+const HOLD_ZOOM = 2.4;
+const CAMERA_FOCAL = 1.25;
 
 const PORTRAIT_CANDIDATES = [
   '/media/her-portrait.jpg',
@@ -82,10 +83,6 @@ function loadPrivatePortraitImage() {
   });
 }
 
-/**
- * Safe procedural fallback when private her-portrait.* is absent (e.g., public repo clone).
- * Stores warm rose-gold RGB in RGB channels and sculpted heart/starlight luminance in A channel.
- */
 function buildFallbackPhotoCanvas() {
   const canvas = document.createElement('canvas');
   canvas.width = PHOTO_SIZE;
@@ -106,19 +103,10 @@ function buildFallbackPhotoCanvas() {
       const inside = 1 - smoothstep(-0.18, 0.22, implicit);
       const rim = Math.exp(-Math.abs(implicit) * 7.5) * 0.55;
       const coreGlow = Math.exp(-(hx * hx * 1.5 + (hy - 0.08) * (hy - 0.08) * 1.8)) * 0.85;
-      const edgeFade =
-        smoothstep(0.0, 0.09, u) *
-        smoothstep(0.0, 0.09, 1 - u) *
-        smoothstep(0.0, 0.09, v) *
-        smoothstep(0.0, 0.1, 1 - v);
+      const lum = clamp(0.025 + inside * (0.34 + 0.62 * coreGlow) + rim * 0.7, 0, 1);
 
-      const lum = clamp(
-        (0.06 + inside * (0.34 + 0.62 * coreGlow) + rim * 0.72) * edgeFade,
-        0,
-        1
-      );
       const i = (y * PHOTO_SIZE + x) * 4;
-      data[i] = Math.round(clamp(0.95 * (0.45 + 0.55 * coreGlow), 0, 1) * 255);
+      data[i] = Math.round(clamp(0.92 * (0.45 + 0.55 * coreGlow), 0, 1) * 255);
       data[i + 1] = Math.round(clamp(0.56 + 0.34 * coreGlow, 0, 1) * 255);
       data[i + 2] = Math.round(clamp(0.64 + 0.22 * coreGlow, 0, 1) * 255);
       data[i + 3] = Math.round(lum * 255);
@@ -129,11 +117,255 @@ function buildFallbackPhotoCanvas() {
 }
 
 /**
- * Full-composition portrait preprocessor for uPhotoTex (1024x1024 RGBA8 POT):
- * - Preserves her ENTIRE portrait including her hand resting on her shoulder and upper torso
- * - RGB channels store rich true photo colors for the hover/press spotlight reveal
- * - Alpha channel stores luminous, high-clarity portrait luminance with ONLY a gentle 8-10% outer edge feather
- *   and a subtle ambient golden tapestry floor so the full composition glows richly in 1280x720.
+ * Computes a clean border-seeded BFS background matte on a 256x256 downsampled grid
+ * with a smooth 16px (equivalent on 1024x1024) separable Gaussian-like feather.
+ * Removes edge-connected bright walls/curtains/shelves flanking her hair while strictly
+ * protecting her dark hair, face, glasses, hand resting on her shoulder, and navy sweater.
+ */
+function computeBorderBackgroundMatte(rgbR, rgbG, rgbB, size) {
+  const bgS = 256;
+  const step = size / bgS; // 4
+  const count = bgS * bgS;
+  const dr = new Float32Array(count);
+  const dg = new Float32Array(count);
+  const db = new Float32Array(count);
+  const dl = new Float32Array(count);
+
+  // Box-downsample 1024 -> 256
+  for (let by = 0; by < bgS; by += 1) {
+    const sy0 = by * step;
+    for (let bx = 0; bx < bgS; bx += 1) {
+      const sx0 = bx * step;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      for (let dy = 0; dy < step; dy += 1) {
+        const rowOff = (sy0 + dy) * size + sx0;
+        for (let dx = 0; dx < step; dx += 1) {
+          const i = rowOff + dx;
+          sr += rgbR[i];
+          sg += rgbG[i];
+          sb += rgbB[i];
+        }
+      }
+      const inv = 1 / (step * step);
+      const r = sr * inv;
+      const g = sg * inv;
+      const b = sb * inv;
+      const bi = by * bgS + bx;
+      dr[bi] = r;
+      dg[bi] = g;
+      db[bi] = b;
+      dl[bi] = 0.34 * r + 0.53 * g + 0.13 * b;
+    }
+  }
+
+  // Hard foreground protection barriers (never enter background matte)
+  const isProtectedForeground = (bi, bx, by) => {
+    const u = bx / (bgS - 1);
+    const v = by / (bgS - 1);
+
+    // 1. Central face sanctuary oval (double-locks protection for face, glasses & smile)
+    const fx = (u - 0.5) / 0.23;
+    const fy = (v - 0.38) / 0.23;
+    if (fx * fx + fy * fy < 1.0) return true;
+
+    const r = dr[bi];
+    const g = dg[bi];
+    const b = db[bi];
+    const l = dl[bi];
+
+    // 2. Dark hair & dark navy sweatshirt silhouette barrier (stops wall flood-fill cleanly at hair & shoulders)
+    // Relax dark-shadow cutoff in far upper-left wall & far upper-right curtain corners so wall shadows/objects clear cleanly
+    const inFarUpperWall =
+      ((u < 0.26 || u > 0.78) && v < 0.34) || (u < 0.305 && v < 0.25);
+    if (l < (inFarUpperWall ? 0.08 : 0.305)) return true;
+
+    // 3. Warm rosy-peach skin barrier (protects her hand resting on her left shoulder at y=48..58%)
+    const rg = r - g;
+    const gb = g - b;
+    if (r > 0.56 && g > 0.40 && rg > 0.068 && rg < 0.22 && gb < 0.115) return true;
+
+    return false;
+  };
+
+  const visited = new Uint8Array(count);
+  const seedR = new Float32Array(count);
+  const seedG = new Float32Array(count);
+  const seedB = new Float32Array(count);
+  const queue = new Int32Array(count);
+  let qHead = 0;
+  let qTail = 0;
+
+  const trySeed = (bx, by) => {
+    const bi = by * bgS + bx;
+    if (visited[bi] || isProtectedForeground(bi, bx, by)) return;
+    visited[bi] = 1;
+    seedR[bi] = dr[bi];
+    seedG[bi] = dg[bi];
+    seedB[bi] = db[bi];
+    queue[qTail++] = bi;
+  };
+
+  // Seed along top margin, upper-left margin ABOVE her hand (y <= 49%), and right margin
+  for (let bx = 0; bx < bgS; bx += 1) {
+    trySeed(bx, 0);
+    trySeed(bx, 1);
+    trySeed(bx, 2);
+  }
+  const leftStopY = Math.floor(bgS * 0.49);
+  for (let by = 0; by <= leftStopY; by += 1) {
+    trySeed(0, by);
+    trySeed(1, by);
+    trySeed(2, by);
+  }
+  for (let by = 0; by < bgS; by += 1) {
+    trySeed(bgS - 1, by);
+    trySeed(bgS - 2, by);
+    trySeed(bgS - 3, by);
+  }
+
+  const dirs = [-1, 1, -bgS, bgS];
+
+  while (qHead < qTail) {
+    const cur = queue[qHead++];
+    const cx = cur % bgS;
+    const cy = (cur / bgS) | 0;
+    const cr = dr[cur];
+    const cg = dg[cur];
+    const cb = db[cur];
+    const sr = seedR[cur];
+    const sg = seedG[cur];
+    const sb = seedB[cur];
+
+    for (let d = 0; d < 4; d += 1) {
+      const next = cur + dirs[d];
+      if (next < 0 || next >= count || visited[next]) continue;
+      const nx = next % bgS;
+      const ny = (next / bgS) | 0;
+      if (Math.abs(nx - cx) + Math.abs(ny - cy) !== 1) continue;
+      if (isProtectedForeground(next, nx, ny)) continue;
+
+      const nr = dr[next];
+      const ng = dg[next];
+      const nb = db[next];
+
+      const localDist = Math.hypot(nr - cr, ng - cg, nb - cb);
+      const seedDist = Math.hypot(nr - sr, ng - sg, nb - sb);
+      const isRightCyanBasket = nx > bgS * 0.78 && ny > bgS * 0.56 && nb - nr > 0.22 && ng > 0.36;
+      const isRightNeutralShelf =
+        nx > bgS * 0.79 &&
+        ny > bgS * 0.34 &&
+        ny < bgS * 0.72 &&
+        Math.abs(nr - ng) < 0.09 &&
+        nb >= nr - 0.07 &&
+        dl[next] > 0.16;
+      const isUpperLeftWallArea =
+        (nx < bgS * 0.26 && ny < bgS * 0.34) || (nx < bgS * 0.305 && ny < bgS * 0.25);
+
+      if (
+        (localDist < 0.165 && seedDist < 0.34) ||
+        isRightCyanBasket ||
+        isRightNeutralShelf ||
+        isUpperLeftWallArea
+      ) {
+        visited[next] = 1;
+        seedR[next] = sr;
+        seedG[next] = sg;
+        seedB[next] = sb;
+        queue[qTail++] = next;
+      }
+    }
+  }
+
+  // Keep ONLY the main foreground silhouette connected to her face/torso (drops any isolated floating wall smudges!)
+  const fgKeep = new Uint8Array(count);
+  let fgHead = 0;
+  let fgTail = 0;
+  const seedFg = (bx, by) => {
+    const bi = by * bgS + bx;
+    if (visited[bi] || fgKeep[bi]) return;
+    fgKeep[bi] = 1;
+    queue[fgTail++] = bi;
+  };
+  seedFg(Math.floor(bgS * 0.5), Math.floor(bgS * 0.42));
+  seedFg(Math.floor(bgS * 0.5), Math.floor(bgS * 0.72));
+  while (fgHead < fgTail) {
+    const cur = queue[fgHead++];
+    const cx = cur % bgS;
+    const cy = (cur / bgS) | 0;
+    for (let d = 0; d < 4; d += 1) {
+      const next = cur + dirs[d];
+      if (next < 0 || next >= count || visited[next] || fgKeep[next]) continue;
+      const nx = next % bgS;
+      const ny = (next / bgS) | 0;
+      if (Math.abs(nx - cx) + Math.abs(ny - cy) !== 1) continue;
+      fgKeep[next] = 1;
+      queue[fgTail++] = next;
+    }
+  }
+  for (let i = 0; i < count; i += 1) {
+    if (!fgKeep[i]) visited[i] = 1;
+  }
+
+  // Softly catch 1px bright neutral fringe pixels directly touching the wall matte (zero bright hair-outline halo)
+  const matte = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    matte[i] = visited[i] ? 1.0 : 0.0;
+  }
+  const dilated = new Float32Array(matte);
+  for (let by = 1; by < bgS - 1; by += 1) {
+    for (let bx = 1; bx < bgS - 1; bx += 1) {
+      const bi = by * bgS + bx;
+      if (matte[bi] > 0.5 || isProtectedForeground(bi, bx, by)) continue;
+      if (
+        matte[bi - 1] > 0.5 ||
+        matte[bi + 1] > 0.5 ||
+        matte[bi - bgS] > 0.5 ||
+        matte[bi + bgS] > 0.5
+      ) {
+        if (dl[bi] > 0.44) {
+          dilated[bi] = 0.85;
+        }
+      }
+    }
+  }
+
+  // 2-pass separable box blur (radius = 4 on 256x256 => smooth ~16px Gaussian feather on 1024x1024)
+  const blurPass = (src, rad) => {
+    const tmp = new Float32Array(count);
+    const out = new Float32Array(count);
+    const win = rad * 2 + 1;
+    for (let y = 0; y < bgS; y += 1) {
+      const row = y * bgS;
+      let sum = src[row] * (rad + 1);
+      for (let k = 1; k <= rad; k += 1) sum += src[row + k];
+      for (let x = 0; x < bgS; x += 1) {
+        tmp[row + x] = sum / win;
+        sum += src[row + Math.min(bgS - 1, x + rad + 1)] - src[row + Math.max(0, x - rad)];
+      }
+    }
+    for (let x = 0; x < bgS; x += 1) {
+      let sum = tmp[x] * (rad + 1);
+      for (let k = 1; k <= rad; k += 1) sum += tmp[k * bgS + x];
+      for (let y = 0; y < bgS; y += 1) {
+        out[y * bgS + x] = sum / win;
+        sum += tmp[Math.min(bgS - 1, y + rad + 1) * bgS + x] - tmp[Math.max(0, y - rad) * bgS + x];
+      }
+    }
+    return out;
+  };
+
+  const feathered = blurPass(blurPass(dilated, 3), 3);
+  return { matte: feathered, size: bgS };
+}
+
+/**
+ * Preprocesses her-portrait.* onto a 1024x1024 RGBA8 POT texture:
+ * - Preserves 100% of her face, glasses, hair, hand resting on her shoulder, and upper shoulders/torso
+ * - Attenuates edge-connected background wall/curtain/shelf pixels cleanly down to 0.025 luminance
+ *   via border-seeded flood-fill matte + 16px smooth feather (zero bright wall blobs flanking her head!)
+ * - Stores natural photo RGB in RGB channels and crisp unsharp-masked luminance in Alpha channel.
  */
 function preprocessFullPortrait(img) {
   if (!img) {
@@ -149,7 +381,6 @@ function preprocessFullPortrait(img) {
   canvas.height = PHOTO_SIZE;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-  // Full-frame fit preserving 100% width (keeping her hand on left edge) and 97% height
   const sy = sh * 0.015;
   const sHeight = sh * 0.97;
   ctx.drawImage(img, 0, sy, sw, sHeight, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
@@ -158,59 +389,65 @@ function preprocessFullPortrait(img) {
   const data = imgData.data;
   const total = PHOTO_SIZE * PHOTO_SIZE;
 
-  const rawL = new Float32Array(total);
   const rgbR = new Float32Array(total);
   const rgbG = new Float32Array(total);
   const rgbB = new Float32Array(total);
+  const rawL = new Float32Array(total);
+
+  for (let i = 0; i < total; i += 1) {
+    const p = i * 4;
+    const r = data[p] / 255;
+    const g = data[p + 1] / 255;
+    const b = data[p + 2] / 255;
+    rgbR[i] = r;
+    rgbG[i] = g;
+    rgbB[i] = b;
+    rawL[i] = 0.34 * r + 0.53 * g + 0.13 * b;
+  }
+
+  // Border-seeded background matte (attenuates ONLY edge-connected walls/curtain/shelf/basket)
+  const { matte: bgMatteSmall, size: bgS } = computeBorderBackgroundMatte(rgbR, rgbG, rgbB, PHOTO_SIZE);
+
+  const sampleBgMatte = (u, v) => {
+    const fx = clamp(u * (bgS - 1), 0, bgS - 1.001);
+    const fy = clamp(v * (bgS - 1), 0, bgS - 1.001);
+    const x0 = fx | 0;
+    const y0 = fy | 0;
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const i00 = y0 * bgS + x0;
+    const i10 = i00 + 1;
+    const i01 = i00 + bgS;
+    const i11 = i01 + 1;
+    const top = bgMatteSmall[i00] + (bgMatteSmall[i10] - bgMatteSmall[i00]) * tx;
+    const bot = bgMatteSmall[i01] + (bgMatteSmall[i11] - bgMatteSmall[i01]) * tx;
+    return top + (bot - top) * ty;
+  };
+
+  // Compute adaptive foreground-only percentile levels (ignoring masked walls!)
   const hist = new Uint32Array(256);
-  let sampleCount = 0;
-
-  for (let y = 0; y < PHOTO_SIZE; y += 1) {
+  let fgCount = 0;
+  for (let y = 0; y < PHOTO_SIZE; y += 2) {
     const v = y / (PHOTO_SIZE - 1);
-    const inHistY = v > 0.1 && v < 0.88;
-    for (let x = 0; x < PHOTO_SIZE; x += 1) {
+    for (let x = 0; x < PHOTO_SIZE; x += 2) {
       const u = x / (PHOTO_SIZE - 1);
-      const idx = y * PHOTO_SIZE + x;
-      const p = idx * 4;
-      let r = data[p] / 255;
-      let g = data[p + 1] / 255;
-      let b = data[p + 2] / 255;
-
-      // Gently tame ONLY extreme saturated cyan in the bottom-right background corner (never skin/hand/navy)
-      const inFarRightCorner = smoothstep(0.81, 0.91, u) * smoothstep(0.56, 0.68, v);
-      const cyanExcess = Math.max(0, b - r - 0.22);
-      if (inFarRightCorner > 0.01 && cyanExcess > 0.01) {
-        const damp = inFarRightCorner * clamp(cyanExcess * 1.4, 0, 0.78);
-        const warmNeutral = 0.24 * r + 0.22 * g + 0.12 * b;
-        r = r + (warmNeutral - r) * damp;
-        g = g + (warmNeutral * 0.92 - g) * damp;
-        b = b + (warmNeutral * 0.85 - b) * damp;
-      }
-
-      rgbR[idx] = r;
-      rgbG[idx] = g;
-      rgbB[idx] = b;
-
-      const l = 0.34 * r + 0.53 * g + 0.13 * b;
-      rawL[idx] = l;
-
-      if (inHistY && u > 0.06 && u < 0.88) {
+      if (sampleBgMatte(u, v) < 0.25) {
+        const l = rawL[y * PHOTO_SIZE + x];
         hist[Math.min(255, (l * 255) | 0)] += 1;
-        sampleCount += 1;
+        fgCount += 1;
       }
     }
   }
 
-  // Adaptive percentile levels over the full subject region (face, hair, hand, shoulders)
-  let pLow = 0.05;
+  let pLow = 0.06;
   let pHigh = 0.92;
-  if (sampleCount > 0) {
-    const lowTarget = sampleCount * 0.04;
-    const highTarget = sampleCount * 0.96;
+  if (fgCount > 0) {
+    const lowT = fgCount * 0.04;
+    const highT = fgCount * 0.965;
     let acc = 0;
     for (let i = 0; i < 256; i += 1) {
       acc += hist[i];
-      if (acc >= lowTarget) {
+      if (acc >= lowT) {
         pLow = i / 255;
         break;
       }
@@ -218,13 +455,13 @@ function preprocessFullPortrait(img) {
     acc = 0;
     for (let i = 0; i < 256; i += 1) {
       acc += hist[i];
-      if (acc >= highTarget) {
+      if (acc >= highT) {
         pHigh = i / 255;
         break;
       }
     }
   }
-  const lowCut = pLow * 0.8;
+  const lowCut = pLow * 0.78;
   const invSpan = 1 / Math.max(0.28, pHigh - lowCut);
 
   const normL = new Float32Array(total);
@@ -232,8 +469,8 @@ function preprocessFullPortrait(img) {
     normL[i] = clamp((rawL[i] - lowCut) * invSpan, 0, 1);
   }
 
-  // Fast O(N) separable sliding-window box blur (radius = 6px) for local feature unsharp mask
-  const radius = 6;
+  // Separable unsharp mask (radius = 5px) so eyes, glasses, smile, hair strands & hand are razor-sharp
+  const radius = 5;
   const winSize = radius * 2 + 1;
   const tempBlur = new Float32Array(total);
   const blurL = new Float32Array(total);
@@ -259,47 +496,34 @@ function preprocessFullPortrait(img) {
 
   for (let y = 0; y < PHOTO_SIZE; y += 1) {
     const v = y / (PHOTO_SIZE - 1);
-    const edgeV = smoothstep(0.0, 0.085, v) * smoothstep(0.0, 0.1, 1 - v);
+    const edgeV = smoothstep(0.0, 0.04, v) * smoothstep(0.0, 0.14, 1 - v);
     for (let x = 0; x < PHOTO_SIZE; x += 1) {
       const u = x / (PHOTO_SIZE - 1);
       const idx = y * PHOTO_SIZE + x;
 
+      const bgMask = sampleBgMatte(u, v);
+      const fgMask = 1 - bgMask;
+
       const detail = normL[idx] - blurL[idx];
-      const sharp = clamp(normL[idx] + detail * 1.4, 0, 1);
+      const sharp = clamp(normL[idx] + detail * 1.62, 0, 1);
 
-      // Bright luminous S-curve & crisp facial midtone contrast so face, glasses, smile & hand pop clearly
-      const gammaLifted = Math.pow(sharp, 0.84);
-      const sCurve = gammaLifted * gammaLifted * (3 - 2 * gammaLifted);
-      const brightL = 0.08 + 0.92 * (gammaLifted * 0.52 + sCurve * 0.48);
+      // Luminous gallery-grade foreground tone curve (crisp face, glasses, hair sheen, hand & sweater folds)
+      const lifted = Math.pow(sharp, 0.76);
+      const subjectLum = clamp(0.15 + 0.85 * lifted, 0, 1);
 
-      // Soft studio key-light: 1.0 across face, flowing wavy hair, hand-on-shoulder (u=0.02..0.24, v=0.45..0.68), and shoulders;
-      // calmly dims ONLY the bright empty wall/shelf spots behind her outer hair silhouette
-      const dUpperLeftWall = Math.hypot((u - 0.08) / 0.27, (v - 0.23) / 0.27);
-      const dUpperRightWall = Math.hypot((u - 0.93) / 0.24, (v - 0.18) / 0.30);
-      const dRightShelfBg = Math.hypot((u - 0.95) / 0.17, (v - 0.53) / 0.24);
-      const cornerCalm =
-        (1 - 0.82 * (1 - smoothstep(0.18, 1.08, dUpperLeftWall))) *
-        (1 - 0.78 * (1 - smoothstep(0.18, 1.08, dUpperRightWall))) *
-        (1 - 0.72 * (1 - smoothstep(0.18, 1.02, dRightShelfBg)));
+      // Soft outer border feather ONLY (tight 4.8% left edge so her hand on her left shoulder stays 100% preserved)
+      const edgeU = smoothstep(0.0, 0.048, u) * smoothstep(0.0, 0.075, 1 - u);
+      const edgeFade = edgeU * edgeV;
 
-      // Smooth rounded superellipse outer border feather (melts all 4 sides cleanly while 100% preserving her hand!)
-      const nx = (u - 0.5) * 2.0;
-      const ny = (v - 0.51) * 2.0;
-      const superR = Math.pow(Math.pow(Math.abs(nx), 3.6) + Math.pow(Math.abs(ny), 3.6), 1 / 3.6);
-      const softFrame = 1 - smoothstep(0.84, 1.02, superR);
-      const edgeU = smoothstep(0.0, 0.065, u) * smoothstep(0.0, 0.10, 1 - u);
-      const edgeFade = edgeU * edgeV * softFrame;
+      // Attenuate edge-connected background wall/curtain smoothly down to 0.025 whisper luminance
+      const finalLum = (subjectLum * fgMask + 0.025 * bgMask) * edgeFade;
 
-      // Subtle ambient woven golden tapestry floor (~0.055) inside frame
-      const finalLum = clamp((brightL * cornerCalm * 0.945 + 0.055) * edgeFade, 0, 1);
-
+      const rgbScale = (0.04 + 0.96 * fgMask) * edgeFade;
       const p = idx * 4;
-      // Authentic balanced true photo RGB for vivid (never white-clipped) spotlight reveal
-      const rgbLight = 0.35 + 0.65 * cornerCalm;
-      data[p] = Math.round(clamp(rgbR[idx] * rgbLight, 0, 1) * edgeFade * 255);
-      data[p + 1] = Math.round(clamp(rgbG[idx] * rgbLight, 0, 1) * edgeFade * 255);
-      data[p + 2] = Math.round(clamp(rgbB[idx] * rgbLight, 0, 1) * edgeFade * 255);
-      data[p + 3] = Math.round(finalLum * 255);
+      data[p] = Math.round(clamp(rgbR[idx] * rgbScale, 0, 1) * 255);
+      data[p + 1] = Math.round(clamp(rgbG[idx] * rgbScale, 0, 1) * 255);
+      data[p + 2] = Math.round(clamp(rgbB[idx] * rgbScale, 0, 1) * 255);
+      data[p + 3] = Math.round(clamp(finalLum, 0, 1) * 255);
     }
   }
 
@@ -308,8 +532,9 @@ function preprocessFullPortrait(img) {
 }
 
 /**
- * Builds a high-resolution shelf-packed Phrase Sprite Atlas (4096x2048 or 2048x2048 POT)
- * containing all 143 "I love you" phrases rendered at crisp high-DPI size for razor-sharp 14x macro zoom.
+ * Builds a high-resolution Phrase Sprite Atlas (4096x2048 or 2048x2048 POT)
+ * with refined, crisp lighter-weight editorial serif strokes (Cormorant Garamond + Unicode fallbacks)
+ * and generous transparent gutters so neighboring sprites never bleed.
  */
 function buildPhraseSpriteAtlas(maxTexSize) {
   const atlasW = maxTexSize >= 4096 ? 4096 : 2048;
@@ -322,10 +547,10 @@ function buildPhraseSpriteAtlas(maxTexSize) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, atlasW, atlasH);
 
-  const fontSize = Math.round(62 * scale);
-  const boxH = Math.round(54 * scale); // Tight ink-hugging height eliminates big black gaps between portrait rows
-  const padX = Math.round(16 * scale);
-  const padY = Math.round(22 * scale); // Generous transparent gutter outside boxH prevents mipmap bleeding
+  const fontSize = Math.round(54 * scale);
+  const boxH = Math.round(52 * scale);
+  const padX = Math.round(18 * scale);
+  const padY = Math.round(24 * scale);
   const shelfH = boxH + padY;
 
   ctx.fillStyle = '#FFFFFF';
@@ -338,13 +563,13 @@ function buildPhraseSpriteAtlas(maxTexSize) {
 
   const fontForEntry = (entry, idx) => {
     if (entry.script === 'urdu' || entry.script === 'arabic') {
-      return `600 ${Math.round(fontSize * 0.66)}px "Noto Nastaliq Urdu", "Segoe UI", Tahoma, serif`;
+      return `500 ${Math.round(fontSize * 0.66)}px "Noto Nastaliq Urdu", "Segoe UI", Tahoma, serif`;
     }
     if (entry.script === 'jp' || entry.code === 'ko') {
-      return `500 ${Math.round(fontSize * 0.72)}px "Noto Serif JP", "Plus Jakarta Sans", sans-serif`;
+      return `400 ${Math.round(fontSize * 0.72)}px "Noto Serif JP", "Plus Jakarta Sans", sans-serif`;
     }
     const italic = entry.code === 'en' || idx % 3 === 0;
-    return `${italic ? 'italic ' : ''}600 ${fontSize}px "Cormorant Garamond", Georgia, serif`;
+    return `${italic ? 'italic 500' : '500'} ${fontSize}px "Cormorant Garamond", Georgia, serif`;
   };
 
   for (let i = 0; i < LOVE_LANGUAGES.length; i += 1) {
@@ -362,7 +587,7 @@ function buildPhraseSpriteAtlas(maxTexSize) {
     }
 
     const drawX = cursorX + Math.round(4 * scale);
-    const drawY = cursorY + boxH * 0.54;
+    const drawY = cursorY + boxH * 0.53;
     ctx.fillText(entry.phrase, drawX, drawY);
 
     sprites.push({
@@ -383,18 +608,17 @@ function buildPhraseSpriteAtlas(maxTexSize) {
 }
 
 /**
- * Generates ~4,200 independent 3D word quad instances tightly tiled across 120 rows,
- * placing the iconic English "I love you" centerpiece right at (HERO_FOCAL_U, HERO_FOCAL_V)
- * with curated multilingual phrases surrounding it, plus an O(1) spatial lookup grid.
+ * Generates ~5,600+ strictly non-overlapping ultra-fine 3D word quads across 176 rows:
+ * - >= 20% vertical gap between rows (wordH = rowPitchV * 0.80)
+ * - >= 16% horizontal gap between adjacent phrases
+ * - Guarantees zero touching/overlapping even when hovered (1.10x max scale) or pressed!
  */
 function buildKineticWordInstances(sprites, portraitAspect) {
   const byCode = new Map(sprites.map((sp) => [sp.code, sp]));
   const heroEnglish = byCode.get('en') || sprites[0];
   const heroSurround = HERO_SURROUND_CODES.map((c) => byCode.get(c)).filter(Boolean);
-
-  // Separate crisp short/medium phrases so rows hold ~34-40 nimble 3D kinetic word quads
-  // while still cycling through ALL 143 languages across the entire portrait!
   const compactSprites = sprites.filter((sp) => sp.aspect <= 4.3);
+
   const allCount = sprites.length;
   const compactCount = Math.max(1, compactSprites.length);
 
@@ -404,9 +628,8 @@ function buildKineticWordInstances(sprites, portraitAspect) {
     return rngSeed / 4294967296;
   };
 
-  const rowPitchV = 0.985 / NUM_ROWS;
-  const baseWordH = rowPitchV * 0.96;
-  const gapU = 0.0026;
+  const rowPitchV = 0.984 / NUM_ROWS;
+  const baseWordH = rowPitchV * 0.80; // Strictly >= 20% clean vertical gap between rows
   const heroRow = Math.round(HERO_FOCAL_V * NUM_ROWS);
 
   const instances = [];
@@ -417,7 +640,6 @@ function buildKineticWordInstances(sprites, portraitAspect) {
     if (isNearHero) {
       return heroSurround[(Math.abs(r - heroRow) * 5 + col * 3) % heroSurround.length];
     }
-    // Guarantee every single one of the 143 languages appears frequently while keeping average tile nimble
     if ((r + col) % 3 === 0) {
       const sp = sprites[(allSeq * 17 + r * 23 + col * 7) % allCount];
       allSeq += 1;
@@ -427,11 +649,9 @@ function buildKineticWordInstances(sprites, portraitAspect) {
   };
 
   const computeDimensions = (sp, isHeroCenter = false) => {
-    const hScale = isHeroCenter ? 1.16 : 1.0;
-    let hUV = baseWordH * hScale;
+    let hUV = baseWordH * (isHeroCenter ? 1.08 : 1.0);
     let wUV = (hUV * sp.aspect) / portraitAspect;
-    // Scale extra-long multi-word phrases proportionally (preserving exact 1:1 glyph aspect!)
-    const maxW = isHeroCenter ? 0.06 : 0.045;
+    const maxW = isHeroCenter ? 0.052 : 0.038;
     if (wUV > maxW) {
       const shrink = maxW / wUV;
       wUV = maxW;
@@ -440,13 +660,15 @@ function buildKineticWordInstances(sprites, portraitAspect) {
     return { wUV, hUV };
   };
 
+  // Guarantee >= 16% horizontal spacing between adjacent phrases (strictly > 14% requirement)
+  const horizontalGap = (wUV) => Math.max(0.0044, wUV * 0.165);
+
   const pushWord = (r, uStart, vCenter, sp, isHeroCenter = false) => {
     const { wUV, hUV } = computeDimensions(sp, isHeroCenter);
     const centerU = uStart + wUV * 0.5;
     const phase = isHeroCenter ? 0.0 : rand() * Math.PI * 2;
     const rowNorm = r / Math.max(1, NUM_ROWS - 1);
-    // Row-coherent subtle 3D parallax depth so macro opening words float in layers WITHOUT colliding
-    const macroDepth = isHeroCenter ? 0.0 : Math.sin(r * 1.15) * 0.6 + (rand() - 0.5) * 0.25;
+    const macroDepth = isHeroCenter ? 0.0 : Math.sin(r * 1.1) * 0.45 + (rand() - 0.5) * 0.15;
 
     instances.push(
       centerU,
@@ -478,29 +700,27 @@ function buildKineticWordInstances(sprites, portraitAspect) {
       const heroStart = HERO_FOCAL_U - heroW * 0.5;
       pushWord(r, heroStart, vCenter, heroEnglish, true);
 
-      // Fill rightward from hero centerpiece
-      let rx = heroStart + heroW + gapU;
+      let rx = heroStart + heroW + horizontalGap(heroW);
       let rc = 0;
       while (rx < 0.992) {
         const sp = rc < heroSurround.length ? heroSurround[rc] : pickSprite(r, rc + 2, false);
         const w = pushWord(r, rx, vCenter, sp, false);
-        rx += w + gapU;
+        rx += w + horizontalGap(w);
         rc += 1;
       }
 
-      // Fill leftward from hero centerpiece
-      let lx = heroStart - gapU;
+      let lx = heroStart - horizontalGap(heroW);
       let lc = 0;
-      while (lx > 0.006) {
+      while (lx > 0.008) {
         const sp =
           lc < heroSurround.length
             ? heroSurround[heroSurround.length - 1 - lc]
             : pickSprite(r + 7, lc + 4, false);
         const { wUV: w } = computeDimensions(sp, false);
         const start = lx - w;
-        if (start < -0.015) break;
+        if (start < 0.002) break;
         pushWord(r, start, vCenter, sp, false);
-        lx = start - gapU;
+        lx = start - horizontalGap(w);
         lc += 1;
       }
       rowGrid[r].sort((a, b) => a.u0 - b.u0);
@@ -508,12 +728,14 @@ function buildKineticWordInstances(sprites, portraitAspect) {
     }
 
     const isNearHero = Math.abs(r - heroRow) <= 4;
-    let x = 0.004 - ((r * 0.0137) % 0.022);
+    let x = 0.006 + ((r * 0.0097) % 0.018);
     let col = 0;
-    while (x < 0.994) {
-      const sp = pickSprite(r, col, isNearHero && x > 0.25 && x < 0.75);
+    while (x < 0.99) {
+      const sp = pickSprite(r, col, isNearHero && x > 0.28 && x < 0.72);
+      const { wUV: estW } = computeDimensions(sp, false);
+      if (x + estW > 0.996) break;
       const w = pushWord(r, x, vCenter, sp, false);
-      x += w + gapU;
+      x += w + horizontalGap(w);
       col += 1;
     }
   }
@@ -522,12 +744,13 @@ function buildKineticWordInstances(sprites, portraitAspect) {
     data: new Float32Array(instances),
     count: instances.length / 11,
     rowGrid,
+    rowPitchV,
   };
 }
 
 function lookupWordAtUV(rowGrid, u, v) {
   if (!rowGrid || u < 0 || u > 1 || v < 0 || v > 1) return null;
-  const r = clamp(Math.floor(((v - 0.008) / 0.985) * NUM_ROWS), 0, NUM_ROWS - 1);
+  const r = clamp(Math.floor(((v - 0.008) / 0.984) * NUM_ROWS), 0, NUM_ROWS - 1);
   const spans = rowGrid[r];
   if (!spans || spans.length === 0) return null;
   for (let i = 0; i < spans.length; i += 1) {
@@ -565,21 +788,22 @@ uniform float uT;
 varying vec2 vNdc;
 
 void main() {
-  vec2 d = vNdc - vec2(0.0, 0.01);
+  vec2 d = vNdc - vec2(0.0, 0.02);
   d.x *= max(uAsp * 0.62, 0.75);
   float dist = length(d);
-  float breath = 0.94 + 0.06 * sin(uT * 0.45);
-  float glow = exp(-dist * dist * 1.45) * breath;
+  float breath = 0.94 + 0.06 * sin(uT * 0.4);
+  float glow = exp(-dist * dist * 1.65) * breath;
 
-  vec3 outerCol = vec3(0.0196, 0.0118, 0.0431); // #05030B deep cosmos
-  vec3 centerCol = vec3(0.1150, 0.0550, 0.0880); // warm antique velvet breath
+  // Pure #05030B midnight cosmos with whisper-faint dark velvet depth (zero sepia/photo tint!)
+  vec3 outerCol = vec3(0.0196, 0.0118, 0.0431);
+  vec3 centerCol = vec3(0.0392, 0.0235, 0.0627);
   gl_FragColor = vec4(mix(outerCol, centerCol, clamp(glow, 0.0, 1.0)), 1.0);
 }
 `;
 
 const STAR_VS = `
 attribute vec3 aPos;
-attribute vec3 aMeta; // x = sizePx, y = phase, z = kind (0 = star, 1 = gold dust)
+attribute vec3 aMeta;
 
 uniform float uT;
 uniform float uDpr;
@@ -593,23 +817,23 @@ void main() {
   vKind = aMeta.z;
   vec2 pos = aPos.xy;
   if (vKind > 0.5) {
-    pos.x += sin(uT * 0.16 + ph) * 0.05;
-    pos.y += fract(uT * 0.018 + ph * 0.159) * 0.28 - 0.14;
+    pos.x += sin(uT * 0.14 + ph) * 0.04;
+    pos.y += fract(uT * 0.015 + ph * 0.159) * 0.24 - 0.12;
   } else {
-    pos.x += sin(uT * 0.07 + ph) * 0.005;
-    pos.y += cos(uT * 0.06 + ph * 1.3) * 0.005;
+    pos.x += sin(uT * 0.06 + ph) * 0.004;
+    pos.y += cos(uT * 0.05 + ph * 1.3) * 0.004;
   }
   gl_Position = vec4(pos, 0.0, 1.0);
 
   if (vKind > 0.5) {
-    float pulse = 0.65 + 0.35 * sin(uT * 0.9 + ph * 2.0);
+    float pulse = 0.65 + 0.35 * sin(uT * 0.8 + ph * 2.0);
     gl_PointSize = aMeta.x * uDpr * pulse;
-    vAlpha = 0.22 + 0.30 * pulse;
+    vAlpha = 0.18 + 0.24 * pulse;
     vCol = vec3(0.957, 0.816, 0.620);
   } else {
-    float tw = 0.5 + 0.5 * sin(uT * (0.75 + 0.4 * sin(ph)) + ph * 3.7);
-    gl_PointSize = aMeta.x * uDpr * (0.85 + 0.25 * tw);
-    vAlpha = 0.22 + 0.48 * tw * tw;
+    float tw = 0.5 + 0.5 * sin(uT * (0.7 + 0.35 * sin(ph)) + ph * 3.7);
+    gl_PointSize = aMeta.x * uDpr * (0.85 + 0.22 * tw);
+    vAlpha = 0.20 + 0.44 * tw * tw;
     vCol = mix(vec3(0.980, 0.949, 0.902), vec3(0.950, 0.835, 0.680), fract(ph * 2.13));
   }
 }
@@ -632,60 +856,7 @@ void main() {
 }
 `;
 
-// Subtle continuous photographic light whisper behind the 4,200+ kinetic 3D words
-const UNDERLAY_VS = `
-attribute vec2 aQuad;
-varying vec2 vScreenUv;
-void main() {
-  vScreenUv = vec2(aQuad.x * 0.5 + 0.5, 0.5 - aQuad.y * 0.5);
-  gl_Position = vec4(aQuad, 0.0, 1.0);
-}
-`;
-
-const UNDERLAY_FS = `
-precision highp float;
-uniform sampler2D uPhotoTex;
-uniform vec2 uResCss;
-uniform vec2 uPortSize;
-uniform float uCenterY;
-uniform vec2 uCamCenter;
-uniform float uZoom;
-uniform float uPortAspect;
-uniform vec2 uCursorUV;
-uniform float uHover;
-uniform float uPressEnergy;
-uniform float uMacroAmt;
-
-varying vec2 vScreenUv;
-
-void main() {
-  float vis = 1.0 - smoothstep(0.15, 0.72, uMacroAmt);
-  if (vis < 0.01) discard;
-
-  vec2 px = vScreenUv * uResCss;
-  vec2 rel = (px - vec2(uResCss.x * 0.5, uResCss.y * uCenterY)) / uPortSize;
-  vec2 uv = uCamCenter + rel / uZoom;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-
-  vec4 photo = texture2D(uPhotoTex, uv);
-  float lum = photo.a;
-  if (lum < 0.015) discard;
-
-  vec2 deltaW = vec2((uv.x - uCursorUV.x) * uPortAspect, -(uv.y - uCursorUV.y));
-  float rField = mix(0.16, 0.22, uPressEnergy) / mix(1.0, sqrt(max(1.0, uZoom)), 0.55);
-  float spot = uHover * exp(-dot(deltaW, deltaW) / (rField * rField));
-
-  vec3 warmGold = mix(vec3(0.30, 0.17, 0.08), vec3(0.96, 0.82, 0.56), pow(lum, 0.85));
-  float rgbLuma = dot(photo.rgb, vec3(0.299, 0.587, 0.114));
-  vec3 satTrue = clamp(mix(vec3(rgbLuma), photo.rgb, 1.32), 0.0, 1.0);
-  vec3 trueCol = clamp(pow(max(satTrue, vec3(0.02)), vec3(0.86)) * 1.12, 0.0, 1.0);
-  vec3 col = mix(warmGold, trueCol, smoothstep(0.08, 0.72, spot));
-  float alpha = (0.20 * pow(lum, 1.08) + 0.18 * spot * lum) * vis;
-  gl_FragColor = vec4(col, alpha);
-}
-`;
-
-// GPU-Instanced 3D Kinetic Word Shaders (~4,200 independent floating 3D word quads!)
+// Calm, Strictly Non-Overlapping GPU-Instanced 3D Typography Shaders
 const WORD_VS = `
 attribute vec2 aCorner;     // per-vertex [-0.5 .. +0.5]
 attribute vec4 aHomeRect;   // per-instance: (homeU, homeV, wUV, hUV)
@@ -696,6 +867,7 @@ uniform vec2 uResCss;
 uniform vec2 uPortSize;
 uniform float uCenterY;
 uniform float uPortAspect;
+uniform float uRowPitchV;
 uniform vec2 uCamCenter;
 uniform float uZoom;
 uniform float uFocal;
@@ -703,9 +875,8 @@ uniform vec2 uCursorUV;
 uniform float uHover;
 uniform float uPressEnergy;
 uniform float uMacroAmt;
-uniform float uPullPulse;
 uniform float uT;
-uniform float uPassBucket; // 0.0 = resting tapestry, 1.0 = outer rising ring, 2.0 = foreground popped hero words
+uniform float uPassBucket; // 0.0 = resting tapestry, 1.0 = outer hover ring, 2.0 = foreground lifted words
 
 varying vec2 vSpriteUV;
 varying vec2 vSampleUV;
@@ -722,17 +893,17 @@ void main() {
   float rowNorm = aKinetic.y;
   float macroDepth = aKinetic.z;
 
-  // Aspect-true distance from pointer in portrait world units
+  // Smooth Gaussian spotlight field (radius ~0.16 in aspect-true portrait UV)
   vec2 deltaW = vec2((homeU - uCursorUV.x) * uPortAspect, -(homeV - uCursorUV.y));
   float dist = length(deltaW);
-  float rField = mix(0.155, 0.215, uPressEnergy) / mix(1.0, sqrt(max(1.0, uZoom)), 0.55);
+  float rField = 0.16 / mix(1.0, sqrt(max(1.0, uZoom)), 0.45);
   float field = uHover * exp(-(dist * dist) / (rField * rField));
 
-  // 3-Tier Z-Bucket draw order: foreground popped words always render cleanly ON TOP without depth cutouts
+  // Clean 3-tier Z-bucket draw order with standard alpha blending
   bool inBucket =
     (uPassBucket < 0.5 && field < 0.08) ||
-    (uPassBucket >= 0.5 && uPassBucket < 1.5 && field >= 0.08 && field < 0.46) ||
-    (uPassBucket >= 1.5 && field >= 0.46);
+    (uPassBucket >= 0.5 && uPassBucket < 1.5 && field >= 0.08 && field < 0.45) ||
+    (uPassBucket >= 1.5 && field >= 0.45);
 
   if (!inBucket) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -744,52 +915,42 @@ void main() {
     return;
   }
 
-  // 1. Living organic idle breath (always softly alive, never frozen)
-  float idleX = sin(uT * 1.15 + phase + rowNorm * 8.5) * 0.0014;
-  float idleY = cos(uT * 0.95 + phase * 1.3 + homeU * 7.5) * 0.0011;
-  float idleZ = sin(uT * 1.05 + phase + rowNorm * 6.0) * 0.004;
+  // 1. Calm poetic idle breathing drift (~0.6px vertical sway at slow 0.45 rad/s cadence)
+  float idleY = sin(uT * 0.45 + homeU * 4.5 + rowNorm * 3.0) * 0.0010;
+  float idleZ = sin(uT * 0.40 + homeU * 3.5 + rowNorm * 2.5) * 0.002;
 
-  // 2. Dramatic Macro Opening 3D parallax depth layers (cleanly layered without horizontal collisions)
+  // 2. Smooth 8.5x macro opening with gentle row-coherent 3D parallax (zero collisions)
   float isHero = 1.0 - smoothstep(0.0, 0.015, abs(macroDepth));
-  float zMacro = macroDepth * 0.068 * uMacroAmt;
-  vec2 macroDrift = vec2(sin(uT * 0.75 + phase), cos(uT * 0.62 + phase * 1.4)) * 0.0020 * uMacroAmt * (1.0 - isHero * 0.92);
+  float zMacro = macroDepth * 0.036 * uMacroAmt;
+  vec2 macroDrift = vec2(sin(uT * 0.50 + rowNorm * 6.0), cos(uT * 0.42 + rowNorm * 5.0)) * 0.0014 * uMacroAmt * (1.0 - isHero * 0.9);
 
-  // 3. Interactive 3D Magnetic Pop-Out ("Ubhar Ke Aana") + Active Click-and-Hold Kinetic Float & Ripple
-  vec2 radDir = dist > 0.0005 ? (deltaW / dist) : vec2(0.0, 1.0);
-  float ripple = sin(dist * 42.0 - uT * 6.4 + phase * 0.45) * uPressEnergy * field;
-  float zLift = field * (0.20 + 0.18 * uPressEnergy) + ripple * 0.080;
+  // 3. Slow, spatially coherent buoyancy float (STRICTLY <= 22% row height on hover, <= 30% on press-hold!)
+  // Spatial phase coherence keeps neighboring rows gliding smoothly together -> ZERO overlapping collisions!
+  float floatFreq = mix(0.70, 0.85, uPressEnergy);
+  float buoyPhase = uT * floatFreq + homeU * 5.2 + rowNorm * 3.4 + phase * 0.08;
+  float maxFloatV = uRowPitchV * mix(0.22, 0.30, uPressEnergy);
+  float floatY = sin(buoyPhase) * maxFloatV * field;
+  float floatX = cos(buoyPhase * 0.82 + 0.7) * (uRowPitchV * 0.14) * field * (0.45 + 0.55 * uPressEnergy);
 
-  // Airy magnetic dome parting (NO outer ring pile-up!) + unmistakable active swimming float & wave motion
-  vec2 spreadW = radDir * (field * (1.0 - field * 0.45) * (0.007 + 0.011 * uPressEnergy));
-  float swimAmp = field * (0.0055 + 0.016 * uPressEnergy);
-  vec2 swimW = vec2(
-    sin(uT * 3.8 + phase * 1.7 + rowNorm * 7.5),
-    cos(uT * 3.2 + phase * 2.1 + homeU * 9.5)
-  ) * swimAmp;
-  vec2 wavePushW = radDir * (ripple * 0.011);
+  // Gentle forward +Z lift (+0.03 to +0.06 max -> subtle refined 3D elevation, never chaotic)
+  float zLift = field * (0.042 + 0.018 * uPressEnergy);
 
-  // Mid-pullout subtle golden breath wave
-  float radialFromCenter = length(vec2((homeU - 0.5) * uPortAspect, homeV - 0.44));
-  float zPullWave = uPullPulse * exp(-pow((radialFromCenter - 0.34) * 5.0, 2.0)) * 0.07;
-
-  // Word center in zoomed camera space relative to uCamCenter (+Y up)
   vec2 relWorld = vec2((homeU - uCamCenter.x) * uPortAspect, uCamCenter.y - homeV);
-  vec2 dispWorld = vec2(idleX, idleY) + macroDrift + spreadW + swimW + wavePushW;
+  vec2 dispWorld = vec2(floatX, idleY + floatY) + macroDrift;
   vec2 centerW = (relWorld + dispWorld) * uZoom;
 
-  // Clean legible scale boost on lifted 3D words + organic 3D tilt/roll
-  float scaleBoost = 1.0 + field * (0.16 + 0.14 * uPressEnergy + 0.07 * sin(uT * 3.8 + phase));
+  // Strictly capped scale: 1.0x -> 1.10x combined with perspective lift (ZERO neighbor touching!)
+  float scaleBoost = 1.0 + field * (0.055 + 0.015 * uPressEnergy);
   vec2 localW = vec2(aCorner.x * wUV * uPortAspect, -aCorner.y * hUV) * uZoom * scaleBoost;
 
-  float tilt = field * sin(uT * 3.2 + phase * 1.3) * (0.060 + 0.125 * uPressEnergy);
+  // Delicate graceful tilt (strictly <= +/-1.2 deg = 0.021 rad)
+  float tilt = field * sin(uT * 0.65 + homeU * 4.2 + rowNorm * 2.5) * 0.020;
   float ct = cos(tilt);
   float st = sin(tilt);
   localW = vec2(localW.x * ct - localW.y * st, localW.x * st + localW.y * ct);
 
-  // Subtle 3D perspective foreshortening across word corners as it lifts/tilts
-  float cornerTiltZ = (aCorner.x * sin(uT * 2.6 + phase) * 0.012 + aCorner.y * 0.008) * field * (1.0 + uPressEnergy);
-  float totalZ = idleZ + zMacro + zLift + zPullWave + cornerTiltZ;
-  float persp = uFocal / max(0.36, uFocal - totalZ);
+  float totalZ = idleZ + zMacro + zLift;
+  float persp = uFocal / max(0.50, uFocal - totalZ);
 
   vec2 finalW = (centerW + localW) * persp;
   vec2 projRel = vec2(finalW.x / uPortAspect, finalW.y);
@@ -798,33 +959,32 @@ void main() {
   float ndcY = (1.0 - 2.0 * uCenterY) + projRel.y * (2.0 * uPortSize.y / uResCss.y);
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
 
-  // Sprite UV (top-left origin matching Canvas 2D)
   vec2 quad01 = aCorner + 0.5;
   vSpriteUV = vec2(
     aSpriteRect.x + quad01.x * aSpriteRect.z,
     aSpriteRect.y + quad01.y * aSpriteRect.w
   );
 
-  // Per-pixel photo UV anchored to 95% of each moving word's exact letter position for razor-sharp eyes, glasses & hand!
+  // Exact per-pixel photo lookup across each letter stroke (100% photographic likeness from strokes alone!)
   vSampleUV = vec2(
-    homeU + aCorner.x * wUV * 0.95,
-    homeV + aCorner.y * hUV * 0.95
+    homeU + aCorner.x * wUV,
+    homeV + aCorner.y * hUV
   );
 
   vField = field;
   float dFocal = length(vec2((homeU - uCamCenter.x) * uPortAspect, homeV - uCamCenter.y));
-  vMacroGlow = uMacroAmt * exp(-dFocal * dFocal * 32.0);
-  vDepthDim = mix(1.0, clamp(0.76 + 0.24 * (macroDepth + 1.0) * 0.5, 0.55, 1.15), uMacroAmt);
+  vMacroGlow = uMacroAmt * exp(-dFocal * dFocal * 28.0);
+  vDepthDim = mix(1.0, clamp(0.84 + 0.16 * (macroDepth + 1.0) * 0.5, 0.72, 1.05), uMacroAmt);
 }
 `;
 
+// Pure Crisp Glyph Strokes ONLY (ZERO photo underlay, ZERO background glow circle, ZERO white blowout!)
 const WORD_FS = `
 precision highp float;
 
 uniform sampler2D uSpriteTex;
 uniform sampler2D uPhotoTex;
-uniform float uPressEnergy;
-uniform float uT;
+uniform float uZoom;
 
 varying vec2 vSpriteUV;
 varying vec2 vSampleUV;
@@ -833,64 +993,75 @@ varying float vMacroGlow;
 varying float vDepthDim;
 
 vec3 goldRamp(float v) {
-  vec3 c0 = vec3(0.240, 0.133, 0.063); // #3D2210 warm bronze shadow
-  vec3 c1 = vec3(0.561, 0.353, 0.169); // #8F5A2B antique amber
-  vec3 c2 = vec3(0.839, 0.635, 0.369); // #D6A25E champagne gold
-  vec3 c3 = vec3(0.961, 0.843, 0.620); // #F5D79E radiant gold
-  vec3 c4 = vec3(1.000, 0.973, 0.902); // #FFF8E6 luminous ivory
+  vec3 c0 = vec3(0.231, 0.137, 0.075); // #3B2313 deep espresso-amber
+  vec3 c1 = vec3(0.518, 0.349, 0.180); // #84592E antique bronze
+  vec3 c2 = vec3(0.792, 0.580, 0.318); // #CA9451 warm antique gold
+  vec3 c3 = vec3(0.914, 0.753, 0.514); // #E9C083 champagne gold
+  vec3 c4 = vec3(0.976, 0.894, 0.725); // #F9E4B9 luminous warm ivory-gold
 
   if (v < 0.25) return mix(c0, c1, smoothstep(0.02, 0.25, v));
-  if (v < 0.54) return mix(c1, c2, smoothstep(0.25, 0.54, v));
-  if (v < 0.80) return mix(c2, c3, smoothstep(0.54, 0.80, v));
-  return mix(c3, c4, smoothstep(0.80, 1.00, v));
+  if (v < 0.55) return mix(c1, c2, smoothstep(0.25, 0.55, v));
+  if (v < 0.82) return mix(c2, c3, smoothstep(0.55, 0.82, v));
+  return mix(c3, c4, smoothstep(0.82, 1.00, v));
 }
 
 void main() {
-  float glyph = texture2D(uSpriteTex, vSpriteUV, -0.35).r;
-  float halo = texture2D(uSpriteTex, vSpriteUV, 1.45).r;
-  if (glyph < 0.02 && halo < 0.04) discard;
+  // Zoom-out mipmap compensation ONLY on genuine ink strokes; every gap < 0.08 still discards cleanly!
+  float zoomOut = smoothstep(2.1, 1.0, uZoom);
+  float lodBias = mix(-0.35, -0.58, zoomOut);
+
+  // ABSOLUTE HARD RULE: final pixel alpha comes EXCLUSIVELY from the sharp glyph stroke mask!
+  float glyphAlpha = texture2D(uSpriteTex, vSpriteUV, lodBias).r;
+  if (glyphAlpha < 0.08) discard;
+
+  // Recover crisp ink contrast at 1.0x (where 176 fine rows thin out via mipmapping) while keeping 2.4x untouched
+  float inkMask = pow(clamp(glyphAlpha, 0.0, 1.0), mix(0.86, 0.50, zoomOut));
 
   vec2 uv = clamp(vSampleUV, 0.0, 1.0);
   vec4 photo = texture2D(uPhotoTex, uv);
   vec3 trueRGB = photo.rgb;
   float photoLum = photo.a;
 
-  // Macro opening luminous floor + interactive spotlight brightness lift (calibrated to avoid white blowout!)
-  float macroFloor = vMacroGlow * 0.74;
-  float baseLum = max(photoLum, macroFloor);
-  float lum = clamp(max(baseLum, 0.22 * vField) + 0.16 * vField, 0.0, 1.0) * vDepthDim;
+  // Macro opening readable floor (fades completely to 0 at 1.0x portrait)
+  float macroFloor = vMacroGlow * 0.72;
+  float baseLum = max(photoLum, macroFloor) * vDepthDim;
 
-  // Rich luminous antique champagne-gold tapestry outside spotlight
-  vec3 goldCol = goldRamp(clamp(lum * 1.10, 0.0, 1.0));
+  // Outside spotlight: luminous warm antique champagne-gold & ivory driven by photo luminance
+  float goldLum = clamp(baseLum * mix(1.06, 1.24, zoomOut), 0.0, 1.0);
+  vec3 goldCol = goldRamp(goldLum);
 
-  // Vivid SATURATED true photo color + restrained rose-gold/champagne shine (ZERO white clipping!)
+  // Inside cursor spotlight: tint ONLY crisp letter strokes with 45% natural photo color + 55% #FFE2D4 rose-gold
+  // Strictly clamp RGB <= 0.90 so letters stay richly tinted, velvety, and NEVER clip to white!
   float rgbLuma = dot(trueRGB, vec3(0.299, 0.587, 0.114));
-  vec3 satTrue = clamp(mix(vec3(rgbLuma), trueRGB, 1.45), 0.0, 1.0);
-  vec3 vividPhoto = clamp(pow(max(satTrue, vec3(0.035)), vec3(0.84)) * 1.12, 0.0, 1.0);
-  vec3 roseGoldShine = mix(vec3(1.000, 0.812, 0.862), vec3(1.000, 0.945, 0.805), clamp(photoLum * 1.1, 0.0, 1.0));
-  vec3 spotCol = clamp(vividPhoto * 0.92 + roseGoldShine * (0.14 + 0.07 * uPressEnergy), 0.0, 1.0);
+  vec3 satTrue = clamp(mix(vec3(rgbLuma), trueRGB, 1.48), 0.0, 1.0);
+  vec3 photoCol = pow(max(satTrue, vec3(0.05)), vec3(0.84));
+  vec3 roseChampagne = vec3(1.000, 0.886, 0.831); // #FFE2D4
+  vec3 spotTint = photoCol * 0.45 + roseChampagne * 0.55;
 
-  vec3 col = mix(goldCol, spotCol, smoothstep(0.06, 0.60, vField));
+  // Keep dark masked background whisper-quiet even under cursor spotlight; gently lift subject strokes
+  float subjectPresence = smoothstep(0.03, 0.14, photoLum);
+  float spotLum = clamp(baseLum * mix(1.16, 1.32, zoomOut) + 0.16 * vField * subjectPresence, 0.0, 0.90);
+  vec3 spotCol = min(spotTint * (0.36 + 0.64 * spotLum), vec3(0.90));
 
-  // Subtle living shimmer across bright & lifted words
-  float spark = 0.97 + 0.03 * sin(uT * 1.8 + uv.x * 26.0 + uv.y * 18.0);
-  col *= spark;
+  vec3 col = mix(goldCol, spotCol, smoothstep(0.04, 0.70, vField) * subjectPresence);
+  col = min(col, mix(vec3(0.95), vec3(0.90), smoothstep(0.15, 0.75, vField)));
 
-  // Crisp glyph body + soft champagne/rose-gold aura around highlights & lifted 3D words
-  float glyphAlpha = glyph * smoothstep(0.02, 0.84, lum) * (1.08 + 0.18 * vField);
-  float auraAlpha = halo * (pow(lum, 1.75) * 0.20 + vField * (0.18 + 0.12 * uPressEnergy));
-  float alpha = clamp(glyphAlpha + auraAlpha, 0.0, 1.0);
+  // Crisp stroke visibility modulated cleanly by portrait luminance (pure #05030B between every letter & row!)
+  float strokeVis = smoothstep(0.012, 0.21, baseLum) * (0.34 + 0.66 * smoothstep(0.05, 0.78, baseLum));
+  strokeVis = clamp(strokeVis + 0.16 * vField * subjectPresence, 0.0, 1.0);
 
-  if (alpha < 0.01) discard;
-  gl_FragColor = vec4(col, alpha);
+  float finalAlpha = inkMask * strokeVis;
+  if (finalAlpha < 0.015) discard;
+  gl_FragColor = vec4(col, finalAlpha);
 }
 `;
 
 /**
- * Real GPU-Instanced 3D Kinetic Word Portrait Engine (~4,200 independent moving 3D words).
- * Full portrait preservation (hand on shoulder + shoulders + glasses + face),
- * 14x 3D parallax macro opening -> 1.0x reveal, 3D pop-out & true-color shine on hover,
- * active click-and-hold kinetic float/ripple + zoom, and clean scroll-wheel zoom + drag-pan.
+ * Pure Typography GPU-Instanced 3D Portrait Canvas:
+ * - ZERO real photo underlay / ZERO glow fog behind strokes (pure #05030B between every glyph)
+ * - Border-seeded flood-fill matte removes bright walls flanking her hair while preserving face, glasses, hair, hand & shoulders
+ * - 176 ultra-fine non-overlapping rows with slow, calm, spatially coherent 3D buoyancy float
+ * - Refined 45% photo + 55% #FFE2D4 rose-gold stroke tint capped <= 0.90 under hover/press spotlight
  */
 export default function PortraitCanvas({
   lockedTime = null,
@@ -924,7 +1095,6 @@ export default function PortraitCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
 
-    // Prefer WebGL2 for native drawArraysInstanced, with automatic WebGL1 ANGLE_instanced_arrays fallback
     const glOpts = {
       antialias: true,
       alpha: false,
@@ -940,25 +1110,17 @@ export default function PortraitCanvas({
     if (!gl) return undefined;
 
     const instExt = isWebGL2 ? null : gl.getExtension('ANGLE_instanced_arrays');
-    if (!isWebGL2 && !instExt) {
-      return undefined;
-    }
+    if (!isWebGL2 && !instExt) return undefined;
 
     const setDivisor = (index, divisor) => {
       if (index < 0) return;
-      if (isWebGL2) {
-        gl.vertexAttribDivisor(index, divisor);
-      } else {
-        instExt.vertexAttribDivisorANGLE(index, divisor);
-      }
+      if (isWebGL2) gl.vertexAttribDivisor(index, divisor);
+      else instExt.vertexAttribDivisorANGLE(index, divisor);
     };
 
     const drawInstanced = (mode, first, count, primcount) => {
-      if (isWebGL2) {
-        gl.drawArraysInstanced(mode, first, count, primcount);
-      } else {
-        instExt.drawArraysInstancedANGLE(mode, first, count, primcount);
-      }
+      if (isWebGL2) gl.drawArraysInstanced(mode, first, count, primcount);
+      else instExt.drawArraysInstancedANGLE(mode, first, count, primcount);
     };
 
     let isDisposed = false;
@@ -995,7 +1157,6 @@ export default function PortraitCanvas({
 
     const bgP = createProgram(BG_VS, BG_FS);
     const starP = createProgram(STAR_VS, STAR_FS);
-    const underP = createProgram(UNDERLAY_VS, UNDERLAY_FS);
     const wordP = createProgram(WORD_VS, WORD_FS);
 
     const bgLoc = {
@@ -1011,21 +1172,6 @@ export default function PortraitCanvas({
       uDpr: gl.getUniformLocation(starP.prog, 'uDpr'),
     };
 
-    const underLoc = {
-      aQuad: gl.getAttribLocation(underP.prog, 'aQuad'),
-      uPhotoTex: gl.getUniformLocation(underP.prog, 'uPhotoTex'),
-      uResCss: gl.getUniformLocation(underP.prog, 'uResCss'),
-      uPortSize: gl.getUniformLocation(underP.prog, 'uPortSize'),
-      uCenterY: gl.getUniformLocation(underP.prog, 'uCenterY'),
-      uCamCenter: gl.getUniformLocation(underP.prog, 'uCamCenter'),
-      uZoom: gl.getUniformLocation(underP.prog, 'uZoom'),
-      uPortAspect: gl.getUniformLocation(underP.prog, 'uPortAspect'),
-      uCursorUV: gl.getUniformLocation(underP.prog, 'uCursorUV'),
-      uHover: gl.getUniformLocation(underP.prog, 'uHover'),
-      uPressEnergy: gl.getUniformLocation(underP.prog, 'uPressEnergy'),
-      uMacroAmt: gl.getUniformLocation(underP.prog, 'uMacroAmt'),
-    };
-
     const wordLoc = {
       aCorner: gl.getAttribLocation(wordP.prog, 'aCorner'),
       aHomeRect: gl.getAttribLocation(wordP.prog, 'aHomeRect'),
@@ -1037,6 +1183,7 @@ export default function PortraitCanvas({
       uPortSize: gl.getUniformLocation(wordP.prog, 'uPortSize'),
       uCenterY: gl.getUniformLocation(wordP.prog, 'uCenterY'),
       uPortAspect: gl.getUniformLocation(wordP.prog, 'uPortAspect'),
+      uRowPitchV: gl.getUniformLocation(wordP.prog, 'uRowPitchV'),
       uCamCenter: gl.getUniformLocation(wordP.prog, 'uCamCenter'),
       uZoom: gl.getUniformLocation(wordP.prog, 'uZoom'),
       uFocal: gl.getUniformLocation(wordP.prog, 'uFocal'),
@@ -1044,7 +1191,6 @@ export default function PortraitCanvas({
       uHover: gl.getUniformLocation(wordP.prog, 'uHover'),
       uPressEnergy: gl.getUniformLocation(wordP.prog, 'uPressEnergy'),
       uMacroAmt: gl.getUniformLocation(wordP.prog, 'uMacroAmt'),
-      uPullPulse: gl.getUniformLocation(wordP.prog, 'uPullPulse'),
       uT: gl.getUniformLocation(wordP.prog, 'uT'),
       uPassBucket: gl.getUniformLocation(wordP.prog, 'uPassBucket'),
     };
@@ -1053,7 +1199,6 @@ export default function PortraitCanvas({
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
-    // 6-vertex unit quad [-0.5..+0.5] for GPU-instanced word sprites
     const wordQuadBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, wordQuadBuf);
     gl.bufferData(
@@ -1069,7 +1214,6 @@ export default function PortraitCanvas({
       gl.STATIC_DRAW
     );
 
-    // 140 twinkling stars + 14 champagne dust motes
     let seed = 73312026;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -1083,7 +1227,7 @@ export default function PortraitCanvas({
       starArr[idx] = (rand() * 2 - 1) * 0.98;
       starArr[idx + 1] = (rand() * 2 - 1) * 0.96;
       starArr[idx + 2] = rand();
-      starArr[idx + 3] = isDust ? 2.4 + rand() * 2.2 : 1.1 + rand() * 1.4;
+      starArr[idx + 3] = isDust ? 2.2 + rand() * 2.0 : 1.1 + rand() * 1.3;
       starArr[idx + 4] = rand() * Math.PI * 2;
       starArr[idx + 5] = isDust ? 1.0 : 0.0;
     }
@@ -1097,7 +1241,6 @@ export default function PortraitCanvas({
           bgLoc.aQuad,
           starLoc.aPos,
           starLoc.aMeta,
-          underLoc.aQuad,
           wordLoc.aCorner,
           wordLoc.aHomeRect,
           wordLoc.aSpriteRect,
@@ -1143,6 +1286,7 @@ export default function PortraitCanvas({
     let instanceBuf = null;
     let instanceCount = 0;
     let rowGrid = null;
+    let rowPitchV = 0.984 / NUM_ROWS;
     let portAspect = DEFAULT_PORTRAIT_ASPECT;
     let ready = false;
 
@@ -1153,8 +1297,8 @@ export default function PortraitCanvas({
     let portH = 600;
 
     const computePortraitBounds = () => {
-      // Generous ~83.5% viewport height presence on desktop 1280x720 with luxury top/bottom breathing room
-      const maxH = H * (W < 640 ? 0.72 : 0.835);
+      // Full natural portrait framing (~84% viewport height on 1280x720)
+      const maxH = H * (W < 640 ? 0.72 : 0.84);
       const maxW = W * (W < 640 ? 0.92 : 0.90);
       portH = Math.min(maxH, maxW / portAspect);
       portW = portH * portAspect;
@@ -1172,14 +1316,16 @@ export default function PortraitCanvas({
     resize();
     window.addEventListener('resize', resize);
 
+    const initRt = lockedTimeRef.current !== null ? lockedTimeRef.current : 0;
+    const initReady = initRt >= PHASE2_END;
     const state = {
-      revealTime: lockedTimeRef.current !== null ? lockedTimeRef.current : 0,
+      revealTime: initRt,
       animTime: 0,
       phaseReported: '',
-      camCenterU: HERO_FOCAL_U,
-      camCenterV: HERO_FOCAL_V,
-      zoom: MACRO_ZOOM,
-      macroAmt: 1.0,
+      camCenterU: initReady ? 0.5 : HERO_FOCAL_U,
+      camCenterV: initReady ? 0.5 : HERO_FOCAL_V,
+      zoom: initReady ? 1.0 : MACRO_ZOOM,
+      macroAmt: initReady ? 0.0 : 1.0,
       userZoomTarget: 1.0,
       userZoomActive: false,
       userCenterU: 0.5,
@@ -1197,7 +1343,7 @@ export default function PortraitCanvas({
       cursorU: 0.5,
       cursorV: 0.44,
       hoverStrength: 0,
-      lastReportedZoom: 1.0,
+      lastReportedZoom: initReady ? 1.0 : MACRO_ZOOM,
     };
 
     const screenToPortraitUV = (clientX, clientY) => {
@@ -1242,7 +1388,6 @@ export default function PortraitCanvas({
       state.cursorClientX = e.clientX;
       state.cursorClientY = e.clientY;
 
-      // Support smooth drag-panning while holding pointer down on zoomed portrait
       if (state.holdingPress && e.pointerId === state.activePointerId) {
         const dx = e.clientX - state.lastDragX;
         const dy = e.clientY - state.lastDragY;
@@ -1388,6 +1533,7 @@ export default function PortraitCanvas({
 
       const inst = buildKineticWordInstances(atlas.sprites, portAspect);
       rowGrid = inst.rowGrid;
+      rowPitchV = inst.rowPitchV;
       instanceCount = inst.count;
 
       instanceBuf = gl.createBuffer();
@@ -1424,11 +1570,9 @@ export default function PortraitCanvas({
         callbacksRef.current.onPhaseChange?.(nextPhase);
       }
 
-      // 3-phase cinematic camera choreography + smooth click-hold / wheel zoom
-      let pullPulse = 0;
       if (rt < PHASE1_END) {
-        const driftX = Math.sin(state.animTime * 0.72) * 0.0022;
-        const driftY = Math.cos(state.animTime * 0.56) * 0.0018;
+        const driftX = Math.sin(state.animTime * 0.55) * 0.0018;
+        const driftY = Math.cos(state.animTime * 0.45) * 0.0014;
         state.zoom = MACRO_ZOOM;
         state.macroAmt = 1.0;
         state.camCenterU = HERO_FOCAL_U + driftX;
@@ -1440,11 +1584,10 @@ export default function PortraitCanvas({
         state.macroAmt = 1.0 - eased;
         state.camCenterU = HERO_FOCAL_U + (0.5 - HERO_FOCAL_U) * eased;
         state.camCenterV = HERO_FOCAL_V + (0.5 - HERO_FOCAL_V) * eased;
-        pullPulse = Math.sin(p * Math.PI);
       } else {
-        state.macroAmt += (0.0 - state.macroAmt) * (1 - Math.exp(-dtSmooth * 7.0));
+        state.macroAmt += (0.0 - state.macroAmt) * (1 - Math.exp(-dtSmooth * 6.0));
         const desiredZoom = state.holdingPress
-          ? Math.max(2.6, state.userZoomTarget)
+          ? Math.max(HOLD_ZOOM, state.userZoomTarget)
           : state.userZoomActive
             ? state.userZoomTarget
             : 1.0;
@@ -1459,22 +1602,21 @@ export default function PortraitCanvas({
             ? state.userCenterV
             : 0.5;
 
-        const kCam = 1 - Math.exp(-dtSmooth * 6.5);
+        const kCam = 1 - Math.exp(-dtSmooth * 5.2);
         state.zoom += (desiredZoom - state.zoom) * kCam;
         state.camCenterU += (desiredU - state.camCenterU) * kCam;
         state.camCenterV += (desiredV - state.camCenterV) * kCam;
 
-        if (Math.abs(state.zoom - state.lastReportedZoom) > 0.04) {
+        if (Math.abs(state.zoom - state.lastReportedZoom) > 0.03) {
           state.lastReportedZoom = state.zoom;
           callbacksRef.current.onZoomChange?.(state.zoom);
         }
       }
 
-      // Smooth hover & press-hold kinetic energy ramps
       const targetHover = state.pointerInside || state.holdingPress ? 1.0 : 0.0;
       const targetPress = state.holdingPress ? 1.0 : 0.0;
-      state.hoverStrength += (targetHover - state.hoverStrength) * (1 - Math.exp(-dtSmooth * 8.5));
-      state.pressEnergy += (targetPress - state.pressEnergy) * (1 - Math.exp(-dtSmooth * 6.5));
+      state.hoverStrength += (targetHover - state.hoverStrength) * (1 - Math.exp(-dtSmooth * 6.5));
+      state.pressEnergy += (targetPress - state.pressEnergy) * (1 - Math.exp(-dtSmooth * 5.0));
 
       const asp = canvas.width / Math.max(1, canvas.height);
 
@@ -1483,7 +1625,7 @@ export default function PortraitCanvas({
       gl.clearColor(0.0196, 0.0118, 0.0431, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
-      // Pass 0: Midnight cosmos radial velvet backdrop
+      // Pass 0: Pure dark #05030B midnight cosmos backdrop
       gl.disable(gl.BLEND);
       disableAllAttribs();
       gl.useProgram(bgP.prog);
@@ -1494,7 +1636,7 @@ export default function PortraitCanvas({
       gl.uniform1f(bgLoc.uT, state.animTime);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      // Pass 1: Twinkling distant stars + warm champagne dust motes
+      // Pass 1: Twinkling distant stars + faint champagne dust motes
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       disableAllAttribs();
@@ -1508,32 +1650,10 @@ export default function PortraitCanvas({
       gl.uniform1f(starLoc.uDpr, DPR);
       gl.drawArrays(gl.POINTS, 0, starCount);
 
+      // Pass 2: PURE GPU-Instanced Crisp Typography Strokes ONLY (ZERO photo underlay, standard alpha blending!)
       if (ready && spriteTex && photoTex && instanceBuf && instanceCount > 0) {
-        // Pass 2A: Subtle warm photographic light whisper behind the 4,200 moving words
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        disableAllAttribs();
-        gl.useProgram(underP.prog);
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-        gl.enableVertexAttribArray(underLoc.aQuad);
-        gl.vertexAttribPointer(underLoc.aQuad, 2, gl.FLOAT, false, 0, 0);
-
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, photoTex);
-        gl.uniform1i(underLoc.uPhotoTex, 1);
-        gl.uniform2f(underLoc.uResCss, W, H);
-        gl.uniform2f(underLoc.uPortSize, portW, portH);
-        gl.uniform1f(underLoc.uCenterY, PORTRAIT_SCREEN_CENTER_Y);
-        gl.uniform2f(underLoc.uCamCenter, state.camCenterU, state.camCenterV);
-        gl.uniform1f(underLoc.uZoom, state.zoom);
-        gl.uniform1f(underLoc.uPortAspect, portAspect);
-        gl.uniform2f(underLoc.uCursorUV, state.cursorU, state.cursorV);
-        gl.uniform1f(underLoc.uHover, state.hoverStrength);
-        gl.uniform1f(underLoc.uPressEnergy, state.pressEnergy);
-        gl.uniform1f(underLoc.uMacroAmt, state.macroAmt);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-        // Pass 2B: 3-Tier Z-Bucket GPU-Instanced 3D Kinetic Words (~4,200 independent floating quads)
         disableAllAttribs();
         gl.useProgram(wordP.prog);
 
@@ -1568,6 +1688,7 @@ export default function PortraitCanvas({
         gl.uniform2f(wordLoc.uPortSize, portW, portH);
         gl.uniform1f(wordLoc.uCenterY, PORTRAIT_SCREEN_CENTER_Y);
         gl.uniform1f(wordLoc.uPortAspect, portAspect);
+        gl.uniform1f(wordLoc.uRowPitchV, rowPitchV);
         gl.uniform2f(wordLoc.uCamCenter, state.camCenterU, state.camCenterV);
         gl.uniform1f(wordLoc.uZoom, state.zoom);
         gl.uniform1f(wordLoc.uFocal, CAMERA_FOCAL);
@@ -1575,14 +1696,11 @@ export default function PortraitCanvas({
         gl.uniform1f(wordLoc.uHover, state.hoverStrength);
         gl.uniform1f(wordLoc.uPressEnergy, state.pressEnergy);
         gl.uniform1f(wordLoc.uMacroAmt, state.macroAmt);
-        gl.uniform1f(wordLoc.uPullPulse, pullPulse);
         gl.uniform1f(wordLoc.uT, state.animTime);
 
-        // Tier 0: Base portrait tapestry
         gl.uniform1f(wordLoc.uPassBucket, 0.0);
         drawInstanced(gl.TRIANGLES, 0, 6, instanceCount);
 
-        // Tier 1 & Tier 2: Lifted & popped-out 3D words render strictly on top in true depth order
         if (state.hoverStrength > 0.01) {
           gl.uniform1f(wordLoc.uPassBucket, 1.0);
           drawInstanced(gl.TRIANGLES, 0, 6, instanceCount);
@@ -1618,9 +1736,6 @@ export default function PortraitCanvas({
       gl.deleteShader(starP.vs);
       gl.deleteShader(starP.fs);
       gl.deleteProgram(starP.prog);
-      gl.deleteShader(underP.vs);
-      gl.deleteShader(underP.fs);
-      gl.deleteProgram(underP.prog);
       gl.deleteShader(wordP.vs);
       gl.deleteShader(wordP.fs);
       gl.deleteProgram(wordP.prog);
@@ -1632,7 +1747,7 @@ export default function PortraitCanvas({
       ref={canvasRef}
       className="fixed inset-0 z-10 block h-full w-full cursor-grab bg-[#05030B] active:cursor-grabbing"
       style={{ touchAction: 'none' }}
-      aria-label="Interactive 3D kinetic 143-language golden typography portrait"
+      aria-label="Interactive pure typography 143-language golden portrait"
     />
   );
 }
