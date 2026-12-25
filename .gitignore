@@ -29,3 +29,6 @@ blender/frames_preview/
 *.blend1
 __pycache__/
 *.pyc
+
+# Private personal portrait media (never track or push to public GitHub repo)
+public/media/her-portrait.*

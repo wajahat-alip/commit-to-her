@@ -3,6 +3,7 @@ import { AnimatePresence } from 'framer-motion';
 import FlightScene from './scenes/FlightScene';
 import HeartScene from './scenes/HeartScene';
 import RoseScene from './scenes/RoseScene';
+import PortraitScene from './scenes/PortraitScene';
 import LetterScene from './scenes/LetterScene';
 import QuestionScene from './scenes/QuestionScene';
 import BookingScene from './scenes/BookingScene';
@@ -13,15 +14,22 @@ import { useAmbientAudio } from './hooks/useAmbientAudio';
 
 function parseInspectionParams() {
   if (typeof window === 'undefined') {
-    return { initialStage: 'flight', initialRotDeg: null, roseTime: null, roseZoom: false };
+    return {
+      initialStage: 'flight',
+      initialRotDeg: null,
+      roseTime: null,
+      roseZoom: false,
+      portraitTime: null,
+    };
   }
   const params = new URLSearchParams(window.location.search);
   const stageParam = params.get('stage');
   const rotParam = params.get('rot');
   const tParam = params.get('t');
   const zoomParam = params.get('zoom');
+  const ptParam = params.get('pt');
 
-  const validStages = ['flight', 'heart', 'rose', 'letter', 'question', 'booking'];
+  const validStages = ['flight', 'heart', 'rose', 'portrait', 'letter', 'question', 'booking'];
   const initialStage = validStages.includes(stageParam) ? stageParam : 'flight';
 
   const parsedRot = rotParam !== null && rotParam !== '' ? Number(rotParam) : NaN;
@@ -31,12 +39,15 @@ function parseInspectionParams() {
   const roseTime = Number.isFinite(parsedT) ? parsedT : null;
   const roseZoom = zoomParam === '1' || zoomParam === 'true';
 
-  return { initialStage, initialRotDeg, roseTime, roseZoom };
+  const parsedPt = ptParam !== null && ptParam !== '' ? Number(ptParam) : NaN;
+  const portraitTime = Number.isFinite(parsedPt) ? parsedPt : null;
+
+  return { initialStage, initialRotDeg, roseTime, roseZoom, portraitTime };
 }
 
 /**
- * Full 6-stage interactive confession flow:
- * 'flight' -> 'heart' -> 'rose' -> 'letter' -> 'question' -> 'booking'
+ * Full 7-stage interactive confession flow:
+ * 'flight' -> 'heart' -> 'rose' -> 'portrait' -> 'letter' -> 'question' -> 'booking'
  */
 export default function App() {
   const inspection = useMemo(() => parseInspectionParams(), []);
@@ -45,6 +56,7 @@ export default function App() {
   const [activeRotDeg, setActiveRotDeg] = useState(inspection.initialRotDeg);
   const [activeRoseTime, setActiveRoseTime] = useState(inspection.roseTime);
   const [activeRoseZoom, setActiveRoseZoom] = useState(inspection.roseZoom);
+  const [activePortraitTime, setActivePortraitTime] = useState(inspection.portraitTime);
   const [lilyMood, setLilyMood] = useState(
     inspection.initialStage === 'booking' ? 'booking' : 'waiting'
   );
@@ -59,6 +71,16 @@ export default function App() {
     setActiveRoseTime(null);
     setActiveRoseZoom(false);
     setStage('rose');
+  }, []);
+
+  const handleOpenPortrait = useCallback(() => {
+    setActivePortraitTime(null);
+    setStage('portrait');
+  }, []);
+
+  const handleBackToPortrait = useCallback(() => {
+    setActivePortraitTime(null);
+    setStage('portrait');
   }, []);
 
   const handleStepInsideLetter = useCallback(() => {
@@ -135,17 +157,26 @@ export default function App() {
         {stage === 'rose' && (
           <RoseScene
             key="rose"
-            onStepInside={handleStepInsideLetter}
+            onStepInside={handleOpenPortrait}
             onBackToHeart={handleBackToHeart}
             lockedTime={activeRoseTime}
             initialZoom={activeRoseZoom}
           />
         )}
 
+        {stage === 'portrait' && (
+          <PortraitScene
+            key="portrait"
+            onOpenLetter={handleStepInsideLetter}
+            onBackToRose={handleBackToRose}
+            lockedTime={activePortraitTime}
+          />
+        )}
+
         {stage === 'letter' && (
           <LetterScene
             key="letter"
-            onBackToRose={handleBackToRose}
+            onBackToRose={handleBackToPortrait}
             onUnlockBooking={handleOpenQuestion}
           />
         )}
