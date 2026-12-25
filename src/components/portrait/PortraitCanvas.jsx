@@ -331,7 +331,7 @@ function computeBorderBackgroundMatte(rgbR, rgbG, rgbB, size) {
     }
   }
 
-  // 2-pass separable box blur (radius = 4 on 256x256 => smooth ~16px Gaussian feather on 1024x1024)
+  // 2-pass separable box blur (radius = 5 on 256x256 => smooth ~42px Gaussian feather on 1024x1024)
   const blurPass = (src, rad) => {
     const tmp = new Float32Array(count);
     const out = new Float32Array(count);
@@ -356,16 +356,18 @@ function computeBorderBackgroundMatte(rgbR, rgbG, rgbB, size) {
     return out;
   };
 
-  const feathered = blurPass(blurPass(dilated, 3), 3);
+  const feathered = blurPass(blurPass(dilated, 5), 5);
   return { matte: feathered, size: bgS };
 }
 
 /**
- * Preprocesses her-portrait.* onto a 1024x1024 RGBA8 POT texture:
- * - Preserves 100% of her face, glasses, hair, hand resting on her shoulder, and upper shoulders/torso
- * - Attenuates edge-connected background wall/curtain/shelf pixels cleanly down to 0.025 luminance
- *   via border-seeded flood-fill matte + 16px smooth feather (zero bright wall blobs flanking her head!)
- * - Stores natural photo RGB in RGB channels and crisp unsharp-masked luminance in Alpha channel.
+ * Preprocesses her-portrait.* onto a 1024x1024 RGBA8 POT texture with sculptural portrait grading:
+ * - Clean Rec.601 luminance (0.299R + 0.587G + 0.114B) + subtle local unsharp mask (r=4px, strength=0.70)
+ *   to carve crisp micro-contrast into eyes, eyebrows, glasses rim, nose shadow, lips & fingers
+ * - Sculptural tonal curve (gamma = 1.38) anchoring dark features at 0.06-0.24, skin midtones at 0.30-0.68,
+ *   98th percentile face luminance at ~0.78, and specular catchlights at 0.80-0.90 (zero flat white!)
+ * - Wide ~42px border flood-fill matte + smooth bottom 14% & outer left/right 10% edge feather
+ *   preserving her head, glasses, hair, hand resting on her shoulder & upper sweater.
  */
 function preprocessFullPortrait(img) {
   if (!img) {
@@ -402,10 +404,10 @@ function preprocessFullPortrait(img) {
     rgbR[i] = r;
     rgbG[i] = g;
     rgbB[i] = b;
-    rawL[i] = 0.34 * r + 0.53 * g + 0.13 * b;
+    rawL[i] = 0.299 * r + 0.587 * g + 0.114 * b;
   }
 
-  // Border-seeded background matte (attenuates ONLY edge-connected walls/curtain/shelf/basket)
+  // Border-seeded background matte with wide ~42px Gaussian feather
   const { matte: bgMatteSmall, size: bgS } = computeBorderBackgroundMatte(rgbR, rgbG, rgbB, PHOTO_SIZE);
 
   const sampleBgMatte = (u, v) => {
@@ -424,53 +426,68 @@ function preprocessFullPortrait(img) {
     return top + (bot - top) * ty;
   };
 
-  // Compute adaptive foreground-only percentile levels (ignoring masked walls!)
-  const hist = new Uint32Array(256);
+  // Gentle percentile calibration on foreground (no highlight-clipping auto-levels!)
+  // Anchors dark features deeply and calibrates 98th percentile of face luminance to ~0.78 after gamma 1.38
+  const fgHist = new Uint32Array(256);
   let fgCount = 0;
+  const faceHist = new Uint32Array(256);
+  let faceCount = 0;
   for (let y = 0; y < PHOTO_SIZE; y += 2) {
     const v = y / (PHOTO_SIZE - 1);
     for (let x = 0; x < PHOTO_SIZE; x += 2) {
       const u = x / (PHOTO_SIZE - 1);
       if (sampleBgMatte(u, v) < 0.25) {
-        const l = rawL[y * PHOTO_SIZE + x];
-        hist[Math.min(255, (l * 255) | 0)] += 1;
+        const bin = Math.min(255, (rawL[y * PHOTO_SIZE + x] * 255) | 0);
+        fgHist[bin] += 1;
         fgCount += 1;
+        const fx = (u - 0.5) / 0.22;
+        const fy = (v - 0.38) / 0.22;
+        if (fx * fx + fy * fy < 1.0) {
+          faceHist[bin] += 1;
+          faceCount += 1;
+        }
       }
     }
   }
 
-  let pLow = 0.06;
-  let pHigh = 0.92;
+  let pLow = 0.05;
+  let pFace98 = 0.92;
   if (fgCount > 0) {
-    const lowT = fgCount * 0.04;
-    const highT = fgCount * 0.965;
+    const lowT = fgCount * 0.025;
     let acc = 0;
     for (let i = 0; i < 256; i += 1) {
-      acc += hist[i];
+      acc += fgHist[i];
       if (acc >= lowT) {
         pLow = i / 255;
         break;
       }
     }
-    acc = 0;
+  }
+  const refHist = faceCount > 200 ? faceHist : fgHist;
+  const refTotal = faceCount > 200 ? faceCount : fgCount;
+  if (refTotal > 0) {
+    const highT = refTotal * 0.98;
+    let acc = 0;
     for (let i = 0; i < 256; i += 1) {
-      acc += hist[i];
+      acc += refHist[i];
       if (acc >= highT) {
-        pHigh = i / 255;
+        pFace98 = i / 255;
         break;
       }
     }
   }
-  const lowCut = pLow * 0.78;
-  const invSpan = 1 / Math.max(0.28, pHigh - lowCut);
+
+  // Softly anchor blacks without crushing, and map 98th percentile face luminance cleanly to 1.0 pre-gamma
+  const blackFloor = Math.min(0.10, pLow * 0.85);
+  const invSpan = 1 / Math.max(0.42, pFace98 - blackFloor);
 
   const normL = new Float32Array(total);
   for (let i = 0; i < total; i += 1) {
-    normL[i] = clamp((rawL[i] - lowCut) * invSpan, 0, 1);
+    normL[i] = clamp((rawL[i] - blackFloor) * invSpan, 0, 1.15);
   }
 
-  // Separable unsharp mask (radius = 5px) so eyes, glasses, smile, hair strands & hand are razor-sharp
-  const radius = 5;
+  // Local unsharp mask (radius = 4px, strength = 0.70) to carve crisp eyes, eyebrows, glasses rim, nose & lips
+  const radius = 4;
   const winSize = radius * 2 + 1;
   const tempBlur = new Float32Array(total);
   const blurL = new Float32Array(total);
@@ -496,7 +513,9 @@ function preprocessFullPortrait(img) {
 
   for (let y = 0; y < PHOTO_SIZE; y += 1) {
     const v = y / (PHOTO_SIZE - 1);
-    const edgeV = smoothstep(0.0, 0.04, v) * smoothstep(0.0, 0.14, 1 - v);
+    // Smooth bottom 14% fade to 0.0 (eliminates straight horizontal cutoff completely!)
+    const bottomFade = Math.pow(smoothstep(0.0, 0.145, 1 - v), 1.3);
+    const edgeV = smoothstep(0.0, 0.045, v) * bottomFade;
     for (let x = 0; x < PHOTO_SIZE; x += 1) {
       const u = x / (PHOTO_SIZE - 1);
       const idx = y * PHOTO_SIZE + x;
@@ -505,18 +524,21 @@ function preprocessFullPortrait(img) {
       const fgMask = 1 - bgMask;
 
       const detail = normL[idx] - blurL[idx];
-      const sharp = clamp(normL[idx] + detail * 1.62, 0, 1);
+      const sharp = clamp(normL[idx] + detail * 0.70, 0, 1.15);
 
-      // Luminous gallery-grade foreground tone curve (crisp face, glasses, hair sheen, hand & sweater folds)
-      const lifted = Math.pow(sharp, 0.76);
-      const subjectLum = clamp(0.15 + 0.85 * lifted, 0, 1);
+      // Sculptural tonal curve (gamma = 1.38):
+      // - Pupils, eyebrows, glasses rim, lip crease, hair shadows sit deeply at 0.06 - 0.24
+      // - Skin midtones (cheeks, forehead, nose, chin, hand) sculpt smoothly across 0.30 - 0.68
+      // - 98th percentile face luminance lands cleanly at ~0.78; ONLY specular catchlights reach 0.80 - 0.90
+      const curved = Math.pow(sharp, 1.38);
+      const subjectLum = clamp(0.06 + 0.72 * curved, 0.06, 0.90);
 
-      // Soft outer border feather ONLY (tight 4.8% left edge so her hand on her left shoulder stays 100% preserved)
-      const edgeU = smoothstep(0.0, 0.048, u) * smoothstep(0.0, 0.075, 1 - u);
+      // Soft outer left/right 10% edge feather (melts far-left doorway/desk block while keeping her hand intact)
+      const edgeU = smoothstep(0.0, 0.10, u) * smoothstep(0.0, 0.10, 1 - u);
       const edgeFade = edgeU * edgeV;
 
-      // Attenuate edge-connected background wall/curtain smoothly down to 0.025 whisper luminance
-      const finalLum = (subjectLum * fgMask + 0.025 * bgMask) * edgeFade;
+      // Attenuate edge-connected background walls down to 0.015 whisper darkness
+      const finalLum = (subjectLum * fgMask + 0.015 * bgMask) * edgeFade;
 
       const rgbScale = (0.04 + 0.96 * fgMask) * edgeFade;
       const p = idx * 4;
@@ -915,36 +937,37 @@ void main() {
     return;
   }
 
-  // 1. Calm poetic idle breathing drift (~0.6px vertical sway at slow 0.45 rad/s cadence)
-  float idleY = sin(uT * 0.45 + homeU * 4.5 + rowNorm * 3.0) * 0.0010;
-  float idleZ = sin(uT * 0.40 + homeU * 3.5 + rowNorm * 2.5) * 0.002;
+  // 1. Gentle poetic idle breathing wave (~0.8px vertical sway at 0.50 rad/s)
+  float idleY = sin(uT * 0.50 + homeU * 4.5 + rowNorm * 3.0) * 0.00135;
+  float idleZ = sin(uT * 0.45 + homeU * 3.5 + rowNorm * 2.5) * 0.0025;
 
   // 2. Smooth 8.5x macro opening with gentle row-coherent 3D parallax (zero collisions)
   float isHero = 1.0 - smoothstep(0.0, 0.015, abs(macroDepth));
   float zMacro = macroDepth * 0.036 * uMacroAmt;
   vec2 macroDrift = vec2(sin(uT * 0.50 + rowNorm * 6.0), cos(uT * 0.42 + rowNorm * 5.0)) * 0.0014 * uMacroAmt * (1.0 - isHero * 0.9);
 
-  // 3. Slow, spatially coherent buoyancy float (STRICTLY <= 22% row height on hover, <= 30% on press-hold!)
-  // Spatial phase coherence keeps neighboring rows gliding smoothly together -> ZERO overlapping collisions!
-  float floatFreq = mix(0.70, 0.85, uPressEnergy);
-  float buoyPhase = uT * floatFreq + homeU * 5.2 + rowNorm * 3.4 + phase * 0.08;
-  float maxFloatV = uRowPitchV * mix(0.22, 0.30, uPressEnergy);
+  // 3. Clearly visible, calm spatially coherent 3D buoyancy float:
+  // - Hover: 32% row height drift at 1.0 rad/s, +/-1.8 deg tilt, +0.065 Z lift, 1.0x -> 1.13x total scale
+  // - Press-hold: 40% row height drift at 1.1 rad/s (glides smoothly without ever colliding!)
+  float floatFreq = mix(1.00, 1.10, uPressEnergy);
+  float buoyPhase = uT * floatFreq + homeU * 4.8 + rowNorm * 3.0 + phase * 0.06;
+  float maxFloatV = uRowPitchV * mix(0.32, 0.40, uPressEnergy);
   float floatY = sin(buoyPhase) * maxFloatV * field;
-  float floatX = cos(buoyPhase * 0.82 + 0.7) * (uRowPitchV * 0.14) * field * (0.45 + 0.55 * uPressEnergy);
+  float floatX = cos(buoyPhase * 0.84 + 0.7) * (uRowPitchV * 0.18) * field * (0.55 + 0.45 * uPressEnergy);
 
-  // Gentle forward +Z lift (+0.03 to +0.06 max -> subtle refined 3D elevation, never chaotic)
-  float zLift = field * (0.042 + 0.018 * uPressEnergy);
+  // Gentle +Z pop-out (+0.065 hover, +0.075 press-hold)
+  float zLift = field * (0.065 + 0.010 * uPressEnergy);
 
   vec2 relWorld = vec2((homeU - uCamCenter.x) * uPortAspect, uCamCenter.y - homeV);
   vec2 dispWorld = vec2(floatX, idleY + floatY) + macroDrift;
   vec2 centerW = (relWorld + dispWorld) * uZoom;
 
-  // Strictly capped scale: 1.0x -> 1.10x combined with perspective lift (ZERO neighbor touching!)
-  float scaleBoost = 1.0 + field * (0.055 + 0.015 * uPressEnergy);
+  // Combined with +Z perspective (1.25 / (1.25 - 0.065) = 1.055), scaleBoost 1.071 => exact 1.13x visual scale
+  float scaleBoost = 1.0 + field * (0.071 + 0.008 * uPressEnergy);
   vec2 localW = vec2(aCorner.x * wUV * uPortAspect, -aCorner.y * hUV) * uZoom * scaleBoost;
 
-  // Delicate graceful tilt (strictly <= +/-1.2 deg = 0.021 rad)
-  float tilt = field * sin(uT * 0.65 + homeU * 4.2 + rowNorm * 2.5) * 0.020;
+  // Gentle graceful tilt (+/-1.8 deg = 0.0314 rad)
+  float tilt = field * sin(uT * 0.85 + homeU * 4.2 + rowNorm * 2.5) * 0.0314;
   float ct = cos(tilt);
   float st = sin(tilt);
   localW = vec2(localW.x * ct - localW.y * st, localW.x * st + localW.y * ct);
@@ -965,7 +988,7 @@ void main() {
     aSpriteRect.y + quad01.y * aSpriteRect.w
   );
 
-  // Exact per-pixel photo lookup across each letter stroke (100% photographic likeness from strokes alone!)
+  // Strict exact per-pixel photo UV lookup across each letter stroke (NEVER averaged per word!)
   vSampleUV = vec2(
     homeU + aCorner.x * wUV,
     homeV + aCorner.y * hUV
@@ -978,13 +1001,12 @@ void main() {
 }
 `;
 
-// Pure Crisp Glyph Strokes ONLY (ZERO photo underlay, ZERO background glow circle, ZERO white blowout!)
+// Pure Crisp Glyph Strokes ONLY — Sculptural Antique Champagne-Gold Palette (ZERO white/blue washout, ZERO photo bleed!)
 const WORD_FS = `
 precision highp float;
 
 uniform sampler2D uSpriteTex;
 uniform sampler2D uPhotoTex;
-uniform float uZoom;
 
 varying vec2 vSpriteUV;
 varying vec2 vSampleUV;
@@ -992,65 +1014,69 @@ varying float vField;
 varying float vMacroGlow;
 varying float vDepthDim;
 
-vec3 goldRamp(float v) {
-  vec3 c0 = vec3(0.231, 0.137, 0.075); // #3B2313 deep espresso-amber
-  vec3 c1 = vec3(0.518, 0.349, 0.180); // #84592E antique bronze
-  vec3 c2 = vec3(0.792, 0.580, 0.318); // #CA9451 warm antique gold
-  vec3 c3 = vec3(0.914, 0.753, 0.514); // #E9C083 champagne gold
-  vec3 c4 = vec3(0.976, 0.894, 0.725); // #F9E4B9 luminous warm ivory-gold
+vec3 antiqueGoldRamp(float v) {
+  vec3 cSky   = vec3(0.0196, 0.0118, 0.0431); // 0.00 - 0.06: #05030B midnight sky
+  vec3 cDeep  = vec3(0.1490, 0.0706, 0.0235); // 0.06: #261206 deep espresso-bronze shadow
+  vec3 cBronz = vec3(0.4353, 0.2353, 0.0824); // 0.28: #6F3C15 warm dark bronze (eyes, glasses, lips, hair)
+  vec3 cGold1 = vec3(0.6588, 0.4078, 0.1490); // 0.34: #A86826 rich warm antique gold
+  vec3 cGold2 = vec3(0.8392, 0.6078, 0.2902); // 0.62: #D69B4A luminous sculptural gold (face & hand)
+  vec3 cCham1 = vec3(0.9020, 0.7216, 0.4235); // 0.68: #E6B86C warm champagne gold
+  vec3 cCham2 = vec3(0.9529, 0.8314, 0.5882); // 0.85: #F3D496 champagne-gold highlights
+  vec3 cPeak  = vec3(0.9765, 0.8941, 0.6800); // 0.85 - 1.00: #F9E4B4 warm cream-gold specular catchlight (b <= 0.68)
 
-  if (v < 0.25) return mix(c0, c1, smoothstep(0.02, 0.25, v));
-  if (v < 0.55) return mix(c1, c2, smoothstep(0.25, 0.55, v));
-  if (v < 0.82) return mix(c2, c3, smoothstep(0.55, 0.82, v));
-  return mix(c3, c4, smoothstep(0.82, 1.00, v));
+  vec3 col;
+  if (v < 0.06) {
+    col = mix(cSky, cDeep, smoothstep(0.01, 0.06, v));
+  } else if (v < 0.28) {
+    col = mix(cDeep, cBronz, smoothstep(0.06, 0.28, v));
+  } else if (v < 0.62) {
+    float t = smoothstep(0.28, 0.62, v);
+    col = mix(mix(cBronz, cGold1, smoothstep(0.0, 0.28, t)), cGold2, smoothstep(0.20, 1.0, t));
+  } else if (v < 0.85) {
+    float t = smoothstep(0.62, 0.85, v);
+    col = mix(mix(cGold2, cCham1, smoothstep(0.0, 0.35, t)), cCham2, smoothstep(0.25, 1.0, t));
+  } else {
+    col = mix(cCham2, cPeak, smoothstep(0.85, 1.00, v));
+  }
+  // Hard warmth clamp: blue channel strictly <= 0.68 so base gold letters NEVER wash cold white/blue!
+  col.b = min(col.b, 0.68);
+  return col;
 }
 
 void main() {
-  // Zoom-out mipmap compensation ONLY on genuine ink strokes; every gap < 0.08 still discards cleanly!
-  float zoomOut = smoothstep(2.1, 1.0, uZoom);
-  float lodBias = mix(-0.35, -0.58, zoomOut);
-
-  // ABSOLUTE HARD RULE: final pixel alpha comes EXCLUSIVELY from the sharp glyph stroke mask!
-  float glyphAlpha = texture2D(uSpriteTex, vSpriteUV, lodBias).r;
+  // ABSOLUTE HARD RULE: final pixel alpha comes EXCLUSIVELY from the crisp un-distorted glyph mask!
+  float glyphAlpha = texture2D(uSpriteTex, vSpriteUV, -0.35).r;
   if (glyphAlpha < 0.08) discard;
 
-  // Recover crisp ink contrast at 1.0x (where 176 fine rows thin out via mipmapping) while keeping 2.4x untouched
-  float inkMask = pow(clamp(glyphAlpha, 0.0, 1.0), mix(0.86, 0.50, zoomOut));
-
+  // Strict per-pixel photo sampling (NEVER averaged per word)
   vec2 uv = clamp(vSampleUV, 0.0, 1.0);
   vec4 photo = texture2D(uPhotoTex, uv);
   vec3 trueRGB = photo.rgb;
   float photoLum = photo.a;
 
   // Macro opening readable floor (fades completely to 0 at 1.0x portrait)
-  float macroFloor = vMacroGlow * 0.72;
+  float macroFloor = vMacroGlow * 0.68;
   float baseLum = max(photoLum, macroFloor) * vDepthDim;
 
-  // Outside spotlight: luminous warm antique champagne-gold & ivory driven by photo luminance
-  float goldLum = clamp(baseLum * mix(1.06, 1.24, zoomOut), 0.0, 1.0);
-  vec3 goldCol = goldRamp(goldLum);
+  // Outside spotlight: true luxury antique champagne-gold color ramp (zero cold white/grey/blue!)
+  vec3 goldCol = antiqueGoldRamp(clamp(baseLum, 0.0, 1.0));
 
-  // Inside cursor spotlight: tint ONLY crisp letter strokes with 45% natural photo color + 55% #FFE2D4 rose-gold
-  // Strictly clamp RGB <= 0.90 so letters stay richly tinted, velvety, and NEVER clip to white!
-  float rgbLuma = dot(trueRGB, vec3(0.299, 0.587, 0.114));
-  vec3 satTrue = clamp(mix(vec3(rgbLuma), trueRGB, 1.48), 0.0, 1.0);
-  vec3 photoCol = pow(max(satTrue, vec3(0.05)), vec3(0.84));
-  vec3 roseChampagne = vec3(1.000, 0.886, 0.831); // #FFE2D4
-  vec3 spotTint = photoCol * 0.45 + roseChampagne * 0.55;
+  // Inside cursor spotlight (glyph strokes only): 35% warm-balanced photo RGB + 65% warm rose-gold (#FFC0CB -> #FFE0A3)
+  vec3 warmPhoto = pow(clamp(trueRGB, 0.03, 1.0), vec3(0.90)) * vec3(1.04, 0.96, 0.84);
+  vec3 roseGold = mix(vec3(1.000, 0.753, 0.796), vec3(1.000, 0.878, 0.639), smoothstep(0.18, 0.82, baseLum));
+  vec3 spotTint = warmPhoto * 0.35 + roseGold * 0.65;
 
-  // Keep dark masked background whisper-quiet even under cursor spotlight; gently lift subject strokes
-  float subjectPresence = smoothstep(0.03, 0.14, photoLum);
-  float spotLum = clamp(baseLum * mix(1.16, 1.32, zoomOut) + 0.16 * vField * subjectPresence, 0.0, 0.90);
-  vec3 spotCol = min(spotTint * (0.36 + 0.64 * spotLum), vec3(0.90));
+  float subjectPresence = smoothstep(0.03, 0.12, photoLum);
+  float spotLum = clamp(baseLum * 1.16, 0.0, 0.92);
+  vec3 spotCol = min(spotTint * (0.28 + 0.82 * spotLum), vec3(0.94, 0.80, 0.66));
 
-  vec3 col = mix(goldCol, spotCol, smoothstep(0.04, 0.70, vField) * subjectPresence);
-  col = min(col, mix(vec3(0.95), vec3(0.90), smoothstep(0.15, 0.75, vField)));
+  vec3 col = mix(goldCol, spotCol, smoothstep(0.05, 0.72, vField) * subjectPresence);
 
-  // Crisp stroke visibility modulated cleanly by portrait luminance (pure #05030B between every letter & row!)
-  float strokeVis = smoothstep(0.012, 0.21, baseLum) * (0.34 + 0.66 * smoothstep(0.05, 0.78, baseLum));
-  strokeVis = clamp(strokeVis + 0.16 * vField * subjectPresence, 0.0, 1.0);
+  // Faithful sculptural stroke visibility preserving deep dark-bronze shadows & glowing gold midtones
+  float strokeVis = smoothstep(0.015, 0.085, baseLum) * (0.44 + 0.56 * smoothstep(0.08, 0.82, baseLum));
+  strokeVis = clamp(strokeVis + 0.12 * vField * subjectPresence, 0.0, 1.0);
 
-  float finalAlpha = inkMask * strokeVis;
+  float finalAlpha = glyphAlpha * strokeVis;
   if (finalAlpha < 0.015) discard;
   gl_FragColor = vec4(col, finalAlpha);
 }
