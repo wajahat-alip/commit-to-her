@@ -27,14 +27,14 @@ function usePortalWhispers() {
   return useMemo(
     () =>
       PORTAL_WHISPER_PHRASES.map((phrase, idx) => {
-        // Arrange 16 whispers along an elliptical ring OUTSIDE the centered envelope bounds
+        // Arrange 16 whispers along an elliptical ring strictly OUTSIDE the centered envelope silhouette
         const angle = (idx / PORTAL_WHISPER_PHRASES.length) * Math.PI * 2 - Math.PI * 0.42;
         const cosA = Math.cos(angle);
         const sinA = Math.sin(angle);
-        const startRx = 262 + (idx % 3) * 22;
-        const startRy = 172 + ((idx + 1) % 3) * 18;
-        const radialDrift = 78 + ((idx * 19) % 78); // +70px to +160px outward
-        const upwardFloat = -22 - ((idx * 11) % 27); // -20px to -50px gentle upward lift
+        const startRx = 318 + (idx % 3) * 18;
+        const startRy = 186 + ((idx + 1) % 3) * 18;
+        const radialDrift = 58 + ((idx * 17) % 66); // +55px to +125px outward
+        const upwardFloat = -16 - ((idx * 9) % 22); // -16px to -38px gentle upward drift
 
         return {
           id: idx,
@@ -43,8 +43,8 @@ function usePortalWhispers() {
           startY: Math.round(sinA * startRy),
           endX: Math.round(cosA * (startRx + radialDrift)),
           endY: Math.round(sinA * (startRy + radialDrift * 0.62) + upwardFloat),
-          delay: Number((0.03 + (idx % 5) * 0.03).toFixed(3)),
-          duration: Number((1.16 + (idx % 3) * 0.05).toFixed(2)),
+          delay: Number((0.05 + (idx % 8) * 0.055).toFixed(3)), // 0.05s - 0.435s gentle stagger
+          duration: Number((2.55 + (idx % 5) * 0.11).toFixed(2)), // 2.55s - 2.99s dreamy drift
           fontSize: idx % 4 === 0 ? '18px' : '16px',
         };
       }),
@@ -175,7 +175,7 @@ export default function LetterScene({
         />
       )}
 
-      {/* 16 Curated Floating Golden Whisper Words (0.52s -> 1.68s global, elliptical ring outside envelope) */}
+      {/* 16 Curated Floating Golden Whisper Words (calm 2.5s - 3.0s graceful drift outside envelope) */}
       {enteredFromPortal && (
         <div
           className="pointer-events-none fixed inset-0 z-[8] overflow-hidden"
@@ -184,17 +184,17 @@ export default function LetterScene({
           {portalWhispers.map((w) => (
             <motion.span
               key={w.id}
-              initial={{ x: w.startX, y: w.startY, opacity: 0, scale: 0.92 }}
+              initial={{ x: w.startX, y: w.startY, opacity: 0, scale: 0.94 }}
               animate={{
                 x: w.endX,
                 y: w.endY,
-                opacity: [0, 0.9, 0],
-                scale: [0.92, 1.05, 0.98],
+                opacity: [0, 0.85, 0.85, 0],
+                scale: [0.94, 1.02, 1.03, 0.98],
               }}
               transition={{
                 duration: w.duration,
                 delay: w.delay,
-                times: [0, 0.42, 1],
+                times: [0, 0.25, 0.65, 1],
                 ease: [0.22, 1, 0.36, 1],
               }}
               className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap italic"

@@ -348,27 +348,22 @@ export default function VintageEnvelope({
                 aria-label="Tap the crimson wax seal to open envelope"
                 initial={{ scale: 0.94, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 1.18, opacity: 0 }}
-                whileHover={{ scale: 1.06 }}
-                whileTap={{ scale: 0.94 }}
+                exit={{ scale: 1.16, opacity: 0 }}
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
                 transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-auto group relative flex h-[72px] w-[72px] cursor-pointer items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-champagne"
+                className="pointer-events-auto group relative flex h-[74px] w-[74px] cursor-pointer items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-champagne focus-visible:ring-offset-2 focus-visible:ring-offset-[#EFE2CE] sm:h-[78px] sm:w-[78px]"
               >
-                <motion.span
-                  animate={{ scale: [1, 1.24, 1], opacity: [0.42, 0.08, 0.42] }}
-                  transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
-                  className="pointer-events-none absolute inset-0 rounded-full border border-gold-champagne/65"
-                />
-
+                {/* Warm subtle burgundy-gold heartbeat aura when arriving via portal */}
                 {enteredFromPortal && (
                   <motion.span
                     initial={{ scale: 0.92, opacity: 0 }}
-                    animate={{ scale: [0.95, 1.28, 1.14], opacity: [0, 0.78, 0] }}
-                    transition={{ delay: 0.76, duration: 0.52, ease: 'easeInOut' }}
-                    className="pointer-events-none absolute -inset-2.5 rounded-full"
+                    animate={{ scale: [0.94, 1.2, 1.1], opacity: [0, 0.52, 0] }}
+                    transition={{ delay: 0.76, duration: 0.56, ease: 'easeInOut' }}
+                    className="pointer-events-none absolute -inset-4 rounded-full"
                     style={{
                       background:
-                        'radial-gradient(circle, rgba(242, 207, 160, 0.48) 0%, rgba(185, 53, 73, 0.28) 52%, transparent 76%)',
+                        'radial-gradient(circle, rgba(216, 177, 110, 0.38) 0%, rgba(125, 20, 34, 0.22) 38%, transparent 64%)',
                     }}
                     aria-hidden="true"
                   />
@@ -376,58 +371,270 @@ export default function VintageEnvelope({
 
                 <motion.div
                   initial={false}
-                  animate={enteredFromPortal ? { scale: [1, 1.08, 1] } : { scale: 1 }}
+                  animate={enteredFromPortal ? { scale: [1, 1.07, 1] } : { scale: 1 }}
                   transition={
                     enteredFromPortal
-                      ? { delay: 0.76, duration: 0.5, ease: 'easeInOut' }
+                      ? { delay: 0.76, duration: 0.52, ease: 'easeInOut' }
                       : { duration: 0.2 }
                   }
-                  className="h-full w-full"
+                  className="relative h-full w-full"
+                  style={{
+                    filter:
+                      'drop-shadow(0 2px 3px rgba(38, 12, 10, 0.55)) drop-shadow(0 6px 14px rgba(42, 14, 12, 0.34))',
+                  }}
                 >
+                  {/* Hand-Poured Heirloom Burgundy / Oxblood Wax Seal SVG */}
                   <svg
-                    viewBox="0 0 96 96"
-                    className="h-full w-full drop-shadow-[0_8px_14px_rgba(45,10,18,0.52)]"
+                    viewBox="0 0 120 120"
+                    className="h-full w-full overflow-visible"
                     aria-hidden="true"
                   >
-                  <defs>
-                    <radialGradient id="waxBody" cx="36%" cy="32%" r="68%">
-                      <stop offset="0%" stopColor="#C9465B" />
-                      <stop offset="48%" stopColor="#9E2A3B" />
-                      <stop offset="100%" stopColor="#651523" />
-                    </radialGradient>
-                    <radialGradient id="waxInner" cx="62%" cy="66%" r="65%">
-                      <stop offset="0%" stopColor="#B53549" />
-                      <stop offset="70%" stopColor="#892030" />
-                      <stop offset="100%" stopColor="#5C121F" />
-                    </radialGradient>
-                  </defs>
-                  <path
-                    d="M48,5 C60,4 73,10 81,19 C89,29 93,41 90,54 C87,68 79,80 67,86 C55,92 41,92 29,86 C16,80 8,69 6,55 C4,41 8,27 17,17 C25,9 36,6 48,5 Z"
-                    fill="url(#waxBody)"
-                  />
-                  <circle cx="48" cy="48" r="32" fill="url(#waxInner)" stroke="#61121F" strokeWidth="2.2" />
-                  <circle cx="48" cy="48" r="29.5" fill="none" stroke="rgba(249, 213, 220, 0.24)" strokeWidth="1" />
-                  <ellipse
-                    cx="33"
-                    cy="29"
-                    rx="10"
-                    ry="5"
-                    transform="rotate(-32 33 29)"
-                    fill="rgba(255, 232, 236, 0.26)"
-                  />
-                  <text
-                    x="48"
-                    y="57"
-                    textAnchor="middle"
-                    fontFamily="Cormorant Garamond, Georgia, serif"
-                    fontSize="31"
-                    fontWeight="600"
-                    fontStyle="italic"
-                    fill="#F4DEC0"
-                    style={{ filter: 'drop-shadow(0 1px 1px rgba(55,8,16,0.8))' }}
-                  >
-                    W
-                  </text>
+                    <defs>
+                      {/* Organic melted wax silhouette path for clipping micro-texture */}
+                      <clipPath id="heirloomWaxClip">
+                        <path d="M58,8 C69,7 80,10 90,16 C100,22 108,32 110,45 C113,56 114,68 108,80 C103,92 94,102 82,108 C71,113 58,115 45,111 C32,107 20,100 13,89 C7,78 6,64 9,51 C11,39 14,27 23,19 C33,11 46,9 58,8 Z" />
+                      </clipPath>
+
+                      {/* Outer poured oxblood/burgundy wax gradient */}
+                      <radialGradient id="waxPouredBase" cx="34%" cy="28%" r="72%">
+                        <stop offset="0%" stopColor="#A32030" />
+                        <stop offset="32%" stopColor="#851725" />
+                        <stop offset="68%" stopColor="#630E1A" />
+                        <stop offset="100%" stopColor="#3F070F" />
+                      </radialGradient>
+
+                      {/* Raised pressed wax lip ridge gradient */}
+                      <linearGradient id="waxRidgeBevel" x1="16%" y1="14%" x2="86%" y2="88%">
+                        <stop offset="0%" stopColor="#C13B4A" />
+                        <stop offset="30%" stopColor="#8F1A29" />
+                        <stop offset="72%" stopColor="#580C17" />
+                        <stop offset="100%" stopColor="#32050B" />
+                      </linearGradient>
+
+                      {/* Recessed circular stamped inner dish gradient (top-left recessed shadow, bottom-right warm bounce) */}
+                      <radialGradient id="waxInnerDish" cx="64%" cy="66%" r="68%">
+                        <stop offset="0%" stopColor="#8C1A2A" />
+                        <stop offset="52%" stopColor="#6D111E" />
+                        <stop offset="84%" stopColor="#4D0A14" />
+                        <stop offset="100%" stopColor="#34050B" />
+                      </radialGradient>
+
+                      {/* Soft antique brushed wax-gold gradient for physically pressed monogram */}
+                      <linearGradient id="waxAntiqueGold" x1="20%" y1="15%" x2="80%" y2="88%">
+                        <stop offset="0%" stopColor="#E4C488" />
+                        <stop offset="48%" stopColor="#CEA25E" />
+                        <stop offset="100%" stopColor="#A97939" />
+                      </linearGradient>
+
+                      {/* Tactile organic wax micro-texture filter */}
+                      <filter id="waxMicroGrain" x="0%" y="0%" width="100%" height="100%">
+                        <feTurbulence
+                          type="fractalNoise"
+                          baseFrequency="0.65"
+                          numOctaves="2"
+                          seed="11"
+                          result="noise"
+                        />
+                        <feColorMatrix type="saturate" values="0" />
+                      </filter>
+
+                      {/* Soft specular satin sheen blur */}
+                      <filter id="waxSheenBlur" x="-30%" y="-30%" width="160%" height="160%">
+                        <feGaussianBlur stdDeviation="2.6" />
+                      </filter>
+                    </defs>
+
+                    {/* 1. Outer Hand-Poured Melted-Wax Organic Silhouette */}
+                    <path
+                      d="M58,8 C69,7 80,10 90,16 C100,22 108,32 110,45 C113,56 114,68 108,80 C103,92 94,102 82,108 C71,113 58,115 45,111 C32,107 20,100 13,89 C7,78 6,64 9,51 C11,39 14,27 23,19 C33,11 46,9 58,8 Z"
+                      fill="url(#waxPouredBase)"
+                      stroke="#38060D"
+                      strokeWidth="1.2"
+                    />
+
+                    {/* Subtle melted outer bulge lobes & pooled wax rim variation */}
+                    <path
+                      d="M25,24 C36,15 51,12 66,13 C82,14 96,23 103,37 C109,50 109,68 101,83 C93,97 78,106 61,108 C44,109 27,101 18,87 C11,75 11,58 15,43 C17,35 20,28 25,24 Z"
+                      fill="none"
+                      stroke="rgba(255, 206, 188, 0.14)"
+                      strokeWidth="2.4"
+                      clipPath="url(#heirloomWaxClip)"
+                    />
+
+                    {/* Upper-left poured wax satin specular bulge (brightens softly on hover) */}
+                    <ellipse
+                      cx="38"
+                      cy="26"
+                      rx="18"
+                      ry="8.5"
+                      transform="rotate(-28 38 26)"
+                      fill="rgba(255, 214, 198, 0.28)"
+                      filter="url(#waxSheenBlur)"
+                      clipPath="url(#heirloomWaxClip)"
+                      className="transition-opacity duration-300 group-hover:opacity-100"
+                    />
+
+                    {/* Subtle bottom-right rim reflection */}
+                    <ellipse
+                      cx="88"
+                      cy="94"
+                      rx="14"
+                      ry="5"
+                      transform="rotate(-34 88 94)"
+                      fill="rgba(225, 110, 105, 0.16)"
+                      filter="url(#waxSheenBlur)"
+                      clipPath="url(#heirloomWaxClip)"
+                    />
+
+                    {/* 2. Thick Raised Pressed Wax Bevel Ring */}
+                    <path
+                      d="M60,20 C72,19.5 83,24 91,32 C99,40 102,51 101,62 C100,74 95,85 86,92 C77,99 66,102 55,101 C43,100 32,94 25,84 C19,75 17,63 19,51 C21,40 27,29 37,24 C44,20.5 52,20.2 60,20 Z"
+                      fill="url(#waxRidgeBevel)"
+                      stroke="#3A070E"
+                      strokeWidth="1.4"
+                    />
+
+                    {/* Raised ridge upper-left catchlight arc */}
+                    <path
+                      d="M27,48 C30,34 42,24 58,23 C67,22.5 76,25 83,30"
+                      fill="none"
+                      stroke="rgba(255, 218, 202, 0.34)"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+
+                    {/* 3. Recessed Circular Stamped Well + Inner Dark Bevel Shadow */}
+                    <circle
+                      cx="60"
+                      cy="60.5"
+                      r="33.5"
+                      fill="url(#waxInnerDish)"
+                      stroke="#34050B"
+                      strokeWidth="2.2"
+                    />
+                    {/* Top-left inner recessed shadow crescent */}
+                    <path
+                      d="M32,74 A31.5,31.5 0 0,1 83,39"
+                      fill="none"
+                      stroke="rgba(34, 4, 9, 0.68)"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                    />
+                    {/* Bottom-right warm inner bounce crescent */}
+                    <path
+                      d="M86,47 A31.5,31.5 0 0,1 42,86"
+                      fill="none"
+                      stroke="rgba(225, 110, 105, 0.24)"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+
+                    {/* Ultra-fine stamped filigree dotted inner border ring */}
+                    <circle
+                      cx="60"
+                      cy="60.5"
+                      r="27.8"
+                      fill="none"
+                      stroke="rgba(216, 177, 110, 0.38)"
+                      strokeWidth="0.95"
+                      strokeDasharray="1.4 2.5"
+                    />
+                    <circle
+                      cx="60"
+                      cy="60.5"
+                      r="25.2"
+                      fill="none"
+                      stroke="rgba(42, 6, 11, 0.55)"
+                      strokeWidth="0.7"
+                    />
+
+                    {/* 4. Physically Pressed Antique-Gold Monogram (W + delicate embossed top/bottom flourishes) */}
+                    {/* Tiny embossed top diamond flourish */}
+                    <path
+                      d="M60,36.2 L62.2,38.4 L60,40.6 L57.8,38.4 Z"
+                      fill="#2F050B"
+                      transform="translate(0.7, 0.9)"
+                      opacity="0.85"
+                    />
+                    <path
+                      d="M60,36.2 L62.2,38.4 L60,40.6 L57.8,38.4 Z"
+                      fill="url(#waxAntiqueGold)"
+                      opacity="0.86"
+                    />
+
+                    {/* Cast shadow offset (+0.8px, +1.2px) */}
+                    <text
+                      x="60.8"
+                      y="72.2"
+                      textAnchor="middle"
+                      fontFamily="Cormorant Garamond, Georgia, serif"
+                      fontSize="37"
+                      fontWeight="600"
+                      fontStyle="italic"
+                      fill="#2F050B"
+                      opacity="0.9"
+                    >
+                      W
+                    </text>
+
+                    {/* Raised upper-left bevel highlight offset (-0.6px, -0.6px) */}
+                    <text
+                      x="59.4"
+                      y="70.4"
+                      textAnchor="middle"
+                      fontFamily="Cormorant Garamond, Georgia, serif"
+                      fontSize="37"
+                      fontWeight="600"
+                      fontStyle="italic"
+                      fill="rgba(255, 224, 178, 0.45)"
+                    >
+                      W
+                    </text>
+
+                    {/* Main molded antique brushed wax-gold fill */}
+                    <text
+                      x="60"
+                      y="71"
+                      textAnchor="middle"
+                      fontFamily="Cormorant Garamond, Georgia, serif"
+                      fontSize="37"
+                      fontWeight="600"
+                      fontStyle="italic"
+                      fill="url(#waxAntiqueGold)"
+                    >
+                      W
+                    </text>
+
+                    {/* Delicate bottom botanical flourish */}
+                    <path
+                      d="M52,81.5 Q60,84.8 68,81.5"
+                      fill="none"
+                      stroke="#2F050B"
+                      strokeWidth="1.2"
+                      strokeLinecap="round"
+                      transform="translate(0.6, 0.8)"
+                      opacity="0.75"
+                    />
+                    <path
+                      d="M52,81.5 Q60,84.8 68,81.5"
+                      fill="none"
+                      stroke="url(#waxAntiqueGold)"
+                      strokeWidth="1.05"
+                      strokeLinecap="round"
+                      opacity="0.78"
+                    />
+
+                    {/* Subtle organic wax micro-texture clipped strictly inside the poured wax blob */}
+                    <rect
+                      x="0"
+                      y="0"
+                      width="120"
+                      height="120"
+                      filter="url(#waxMicroGrain)"
+                      opacity="0.10"
+                      clipPath="url(#heirloomWaxClip)"
+                      style={{ mixBlendMode: 'overlay' }}
+                    />
                   </svg>
                 </motion.div>
               </motion.button>

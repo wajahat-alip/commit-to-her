@@ -826,7 +826,7 @@ void main() {
   vec3 centerCol = vec3(0.0510, 0.0235, 0.0706); // #0D0612
   float bgAlpha = uPortalProgress <= 0.0001
     ? 1.0
-    : (1.0 - smoothstep(0.24, 0.44, uPortalProgress));
+    : (1.0 - smoothstep(0.12, 0.36, uPortalProgress));
   gl_FragColor = vec4(mix(outerCol, centerCol, clamp(glow, 0.0, 1.0)), bgAlpha);
 }
 `;
@@ -945,31 +945,26 @@ void main() {
   float magPush = (0.013 * uCursorActive + 0.013 * uPressEnergy) * rNorm * exp(-0.5 * rNorm * rNorm);
   vec2 magneticOffset = (cursorDir * magPush) / aspect;
 
-  // 2. Instant soft 3D Click Ripple Ring (triggers immediately on every click)
+  // 2. Relaxed liquid-gold 3D Click Ripple Ring (triggers immediately on every click)
   vec2 toClick = (homeUV - uClickUV) * aspect;
   float clickDist = length(toClick);
   vec2 clickDir = clickDist > 0.0001 ? (toClick / clickDist) : vec2(0.0);
-  float waveRadius = uClickAge * 0.36;
-  float waveBand = exp(-pow((clickDist - waveRadius) / 0.065, 2.0));
-  float waveFade = smoothstep(1.80, 0.0, uClickAge) * smoothstep(0.0, 0.06, uClickAge);
+  float waveRadius = uClickAge * 0.28;
+  float waveBand = exp(-pow((clickDist - waveRadius) / 0.068, 2.0));
+  float waveFade = smoothstep(2.10, 0.0, uClickAge) * smoothstep(0.0, 0.08, uClickAge);
   float rippleAmp = uClickActive * waveBand * waveFade;
   vec2 rippleOffset = (clickDir * (0.014 * rippleAmp)) / aspect;
 
-  // --- PORTAL VERTEX MATH PREP (GATED BY uPortalProgress) ---
+  // --- CONTINUOUS RADIAL STARFIELD ZOOM-THROUGH (GATED BY uPortalProgress, ZERO CENTER SEAM!) ---
   float p = clamp(uPortalProgress, 0.0, 1.0);
-  float curtainP = smoothstep(0.04, 0.94, p);
-  float curtainEase = curtainP * curtainP * (3.0 - 2.0 * curtainP);
+  float pEase = p * p * (3.0 - 2.0 * p);
 
   vec2 portalDelta = homeUV - vec2(0.50, 0.46);
   float portalDist = length(portalDelta * aspect);
-  float portalSide = portalDelta.x >= 0.0 ? 1.0 : -1.0;
-
-  // Calibrated with camera zoom + 3D perspective so parting golden curtains frame the rising envelope at t=0.5s-1.2s
-  float partX = portalSide * (0.24 + 0.11 * exp(-abs(portalDelta.x) * 2.6)) * curtainEase;
-  float partY = portalDelta.y * 0.16 * curtainEase;
-  float portalZ = (0.22 + 0.30 * exp(-portalDist * portalDist * 4.2)) * curtainEase;
-  float portalScale = 1.0 + 0.16 * curtainEase * exp(-portalDist * 1.4);
-  float portalTilt = portalSide * 0.075 * curtainEase;
+  vec2 radialDir = portalDist > 0.0001 ? normalize(portalDelta * aspect) : vec2(0.0);
+  vec2 radialPush = (radialDir * (0.26 * smoothstep(0.0, 0.36, portalDist)) * pEase) / aspect;
+  float portalZ = 0.40 * pEase * (0.35 + 0.65 * exp(-portalDist * portalDist * 3.0));
+  float portalScale = 1.0 + 0.14 * pEase;
 
   // Clean 3-tier Z-bucket draw order with standard alpha blending (supports hover, hold, ripple & portal!)
   float liftMetric = clamp(max(max(hoverField, holdField), max(rippleAmp, portalZ * 0.9)), 0.0, 1.0);
@@ -992,15 +987,14 @@ void main() {
     return;
   }
 
-  // 3. Silky Row-Coherent Counter-Glide (same X shift per row => ZERO horizontal collision)
-  // Calibrated for calm visible motion: ~6.6px swing on 1.0x hover, ~25px smooth glide on 2.4x hold
+  // 3. Calm Silky Row-Coherent Counter-Glide (natural, smooth, readable speed)
   float rowDir = mod(aRow, 2.0) < 0.5 ? 1.0 : -1.0;
   float rowPhase = aRow * 0.78;
-  float ribbonAmp = 0.0018 + 0.0055 * hoverField + 0.0045 * holdField;
-  float ribbonX = sin(uTime * 1.15 + rowPhase) * rowDir * ribbonAmp;
+  float ribbonAmp = 0.0016 + 0.0052 * hoverField + 0.0042 * holdField;
+  float ribbonX = sin(uTime * 0.72 + rowPhase) * rowDir * ribbonAmp;
 
   // 4. Slow Ocean-Silk Vertical Wave (max row compression <= 3.5% => ZERO vertical collision)
-  float waveY = sin(uTime * 1.10 + homeUV.x * 5.5 + homeUV.y * 3.8)
+  float waveY = sin(uTime * 0.68 + homeUV.x * 5.5 + homeUV.y * 3.8)
               * (0.0012 + 0.0038 * hoverField + 0.0042 * holdField);
 
   vec2 movedCenterUV = homeUV + magneticOffset + rippleOffset + vec2(ribbonX, waveY);
@@ -1008,7 +1002,7 @@ void main() {
   // 5. Graceful 3D Pop-Out (+Z), Strictly Capped Scale (<= 1.15x < 16.5% gap) & Soft Tilt
   float zLift = 0.055 * hoverField + 0.065 * holdField + 0.075 * rippleAmp;
   float wordScale = min(1.15, 1.0 + 0.08 * hoverField + 0.04 * holdField + 0.05 * rippleAmp);
-  float tilt = sin(uTime * 1.15 + rowPhase) * (0.022 * hoverField + 0.028 * holdField)
+  float tilt = sin(uTime * 0.72 + rowPhase) * (0.022 * hoverField + 0.028 * holdField)
              + 0.035 * rippleAmp * rowDir;
 
   float baseCt = cos(tilt);
@@ -1017,16 +1011,15 @@ void main() {
   vec2 baseRotAspect = vec2(baseLocalAspect.x * baseCt - baseLocalAspect.y * baseSt, baseLocalAspect.x * baseSt + baseLocalAspect.y * baseCt);
   vec2 baseRotatedLocal = vec2(baseRotAspect.x / uPortraitAspect, baseRotAspect.y);
 
-  // Sample photo luminance/color before portal parting so parting words carry their molten-gold glow outward!
+  // Sample photo luminance/color before portal radial zoom-through so zooming words keep their molten-gold brilliance!
   // (When p == 0.0, this is 100% identical to movedCenterUV + rotatedLocal!)
   vec2 samplePortraitUV = movedCenterUV + baseRotatedLocal;
   vSampleUV = clamp(samplePortraitUV, vec2(0.001), vec2(0.999));
 
-  // Apply gated portal silk-curtain split ONLY when p > 0.0 (strictly 0.0 / 1.0 identity when p == 0.0!)
-  movedCenterUV += vec2(partX, partY);
+  // Apply continuous radial zoom-through ONLY when p > 0.0 (strictly 0.0 / 1.0 identity when p == 0.0!)
+  movedCenterUV += radialPush;
   zLift += portalZ;
   wordScale *= portalScale;
-  tilt += portalTilt;
   vPortalFade = p;
   vPortalDist = portalDist;
 
@@ -1125,17 +1118,17 @@ void main() {
   float outAlpha = glyphAlpha * inkVisibility;
 
   if (vPortalFade > 0.001) {
-    float shimmer = smoothstep(0.02, 0.38, vPortalFade) * (1.0 - smoothstep(0.62, 0.96, vPortalFade));
+    float shimmer = smoothstep(0.02, 0.36, vPortalFade) * (1.0 - smoothstep(0.56, 0.92, vPortalFade));
     float subjectMask = smoothstep(0.025, 0.09, photoLum);
-    vec3 moltenCurtain = vec3(0.95, 0.75, 0.42);
-    finalCol = mix(finalCol, max(finalCol, moltenCurtain * (0.62 + 0.38 * lum)), shimmer * 0.72 * subjectMask);
+    vec3 moltenGold = vec3(0.96, 0.78, 0.46);
+    finalCol = mix(finalCol, max(finalCol, moltenGold * (0.68 + 0.32 * lum)), shimmer * 0.72 * subjectMask);
     finalCol = min(finalCol + vec3(0.20, 0.14, 0.07) * shimmer * subjectMask, vec3(0.99, 0.89, 0.70));
-    outAlpha = max(outAlpha, glyphAlpha * subjectMask * 0.82 * shimmer);
+    outAlpha = max(outAlpha, glyphAlpha * subjectMask * 0.65 * shimmer);
 
-    // Center words clear early so "For Dilawaiz" on the rising envelope is 100% unobstructed, while side curtains sweep past!
-    float centerDissolve = 1.0 - smoothstep(0.20, 0.48, vPortalFade - vPortalDist * 0.52);
-    float globalDissolve = 1.0 - smoothstep(0.72, 0.96, vPortalFade);
-    outAlpha *= centerDissolve * globalDissolve;
+    // Smooth center-outward radial dissolve (zero vertical seam!)
+    float centerOpen = 1.0 - smoothstep(0.24, 0.60, vPortalFade - vPortalDist * 0.45);
+    float globalFade = 1.0 - smoothstep(0.50, 0.92, vPortalFade);
+    outAlpha *= centerOpen * globalFade;
   }
 
   if (outAlpha < 0.015) discard;
@@ -1698,7 +1691,7 @@ export default function PortraitCanvas({
         state.macroAmt = 0.0;
         state.camCenterU = state.portalStartU + (0.50 - state.portalStartU) * portalEase;
         state.camCenterV = state.portalStartV + (0.46 - state.portalStartV) * portalEase;
-        state.zoom = state.portalStartZoom + (2.15 - state.portalStartZoom) * portalEase;
+        state.zoom = state.portalStartZoom + (4.0 - state.portalStartZoom) * portalEase;
       } else {
         if (state.portalCapturedStart || state.portalProgress > 0) {
           state.portalCapturedStart = false;
@@ -1755,7 +1748,7 @@ export default function PortraitCanvas({
       state.pressEnergy += (targetPress - state.pressEnergy) * (1 - Math.exp(-dt * 6));
       if (state.clickActive > 0.5) {
         state.clickAge += dt;
-        if (state.clickAge > 1.85) {
+        if (state.clickAge > 2.15) {
           state.clickActive = 0.0;
         }
       }
@@ -1773,8 +1766,8 @@ export default function PortraitCanvas({
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
 
-      // Pass 0 & Pass 1: Midnight cosmos backdrop + stars (fades out cleanly across 0.24..0.44 during portal)
-      if (pProg < 0.45) {
+      // Pass 0 & Pass 1: Midnight cosmos backdrop + stars (fades smoothly across 0.12..0.36 during portal)
+      if (pProg < 0.37) {
         gl.disable(gl.BLEND);
         disableAllAttribs();
         gl.useProgram(bgP.prog);
@@ -1786,7 +1779,7 @@ export default function PortraitCanvas({
         gl.uniform1f(bgLoc.uPortalProgress, pProg);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        const starFade = isPortalActive ? 1.0 - smoothstep(0.24, 0.44, pProg) : 1.0;
+        const starFade = isPortalActive ? 1.0 - smoothstep(0.12, 0.36, pProg) : 1.0;
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
         disableAllAttribs();
