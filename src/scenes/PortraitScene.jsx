@@ -14,6 +14,7 @@ export default function PortraitScene({
   onOpenLetter,
   onBackToRose,
   lockedTime = null,
+  portalExiting = false,
 }) {
   const [phase, setPhase] = useState(
     lockedTime !== null && lockedTime >= 4.5
@@ -34,34 +35,51 @@ export default function PortraitScene({
   // GPU-driven floating Language Pill ref (zero reticle, zero crosshair, zero 60fps layout thrash)
   const pillRef = useRef(null);
   const lastWordKeyRef = useRef('');
+  const exitLockRef = useRef(false);
 
-  const handleHoverChange = useCallback((info) => {
-    const pill = pillRef.current;
-
-    if (info.active) {
-      if (pill) {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const estW = Math.min(290, Math.max(170, pill.offsetWidth || 225));
-        const px = Math.max(16, Math.min(vw - estW - 16, info.clientX + 18));
-        const py = Math.max(74, Math.min(vh - 96, info.clientY - 40));
-        pill.style.opacity = '1';
-        pill.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+  const handleHoverChange = useCallback(
+    (info) => {
+      const pill = pillRef.current;
+      if (portalExiting || exitLockRef.current) {
+        if (pill) pill.style.opacity = '0';
+        return;
       }
-    } else if (pill) {
-      pill.style.opacity = '0';
-    }
 
-    const nextKey = info.active ? `${info.language}|${info.phrase}` : '';
-    if (nextKey !== lastWordKeyRef.current) {
-      lastWordKeyRef.current = nextKey;
-      setHoverWord({
-        active: info.active,
-        language: info.language,
-        phrase: info.phrase,
-      });
+      if (info.active) {
+        if (pill) {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const estW = Math.min(290, Math.max(170, pill.offsetWidth || 225));
+          const px = Math.max(16, Math.min(vw - estW - 16, info.clientX + 18));
+          const py = Math.max(74, Math.min(vh - 96, info.clientY - 40));
+          pill.style.opacity = '1';
+          pill.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+        }
+      } else if (pill) {
+        pill.style.opacity = '0';
+      }
+
+      const nextKey = info.active ? `${info.language}|${info.phrase}` : '';
+      if (nextKey !== lastWordKeyRef.current) {
+        lastWordKeyRef.current = nextKey;
+        setHoverWord({
+          active: info.active,
+          language: info.language,
+          phrase: info.phrase,
+        });
+      }
+    },
+    [portalExiting]
+  );
+
+  const handleTriggerPortal = useCallback(() => {
+    if (portalExiting || exitLockRef.current) return;
+    exitLockRef.current = true;
+    if (pillRef.current) {
+      pillRef.current.style.opacity = '0';
     }
-  }, []);
+    onOpenLetter?.();
+  }, [portalExiting, onOpenLetter]);
 
   const handlePhaseChange = useCallback((nextPhase) => {
     setPhase(nextPhase);
@@ -82,18 +100,23 @@ export default function PortraitScene({
     setResetZoomKey((k) => k + 1);
   }, []);
 
+  const wasPortalExit = portalExiting || exitLockRef.current;
   const isRevealReady = phase === 'ready';
   const isZoomedIn = isRevealReady && currentZoom > 1.18;
-  const showBottomCta = isRevealReady && !isZoomedIn;
+  const showBottomCta = isRevealReady && !isZoomedIn && !wasPortalExit;
 
   return (
     <motion.section
       key="stage-portrait"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
+      exit={wasPortalExit ? undefined : { opacity: 0 }}
       transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-0 z-20 h-full w-full overflow-hidden bg-[#05030B]"
+      className={`fixed inset-0 h-full w-full overflow-hidden ${
+        wasPortalExit
+          ? 'pointer-events-none z-30 bg-transparent'
+          : 'z-20 bg-[#05030B]'
+      }`}
       aria-label="Interactive 3D 143-language golden typography portrait"
     >
       {/* Full-Bleed GPU-Instanced 3D Kinetic Word Portrait Canvas */}
@@ -101,6 +124,7 @@ export default function PortraitScene({
         lockedTime={lockedTime}
         replayKey={replayKey}
         resetZoomKey={resetZoomKey}
+        portalExiting={portalExiting}
         onPhaseChange={handlePhaseChange}
         onHoverChange={handleHoverChange}
         onZoomChange={handleZoomChange}
@@ -110,7 +134,7 @@ export default function PortraitScene({
       <div
         ref={pillRef}
         aria-hidden="true"
-        className="pointer-events-none fixed left-0 top-0 z-30 hidden max-w-[290px] items-center gap-1.5 rounded-full border border-[#F2CFA0]/35 bg-[#080510]/85 px-3.5 py-1 text-[11.5px] shadow-[0_10px_28px_rgba(0,0,0,0.7)] backdrop-blur-md transition-opacity duration-150 sm:inline-flex"
+        className="pointer-events-none fixed left-0 top-0 z-30 hidden max-w-[290px] items-center gap-1.5 rounded-full border border-[#F2CFA0]/35 bg-[#080510]/85 px-3.5 py-1 text-[11.5px] shadow-[0_10px_28px_rgba(0,0,0,0.7)] backdrop-blur-md transition-opacity duration-200 sm:inline-flex"
         style={{ opacity: 0, willChange: 'transform, opacity' }}
       >
         <span className="text-gold-champagne">{'\u2726'}</span>
@@ -124,7 +148,11 @@ export default function PortraitScene({
       </div>
 
       {/* Top Center Eyebrow + Live Language Readout Pill */}
-      <header className="pointer-events-none fixed inset-x-0 top-3 z-30 flex flex-col items-center px-4 text-center">
+      <motion.header
+        animate={{ opacity: portalExiting ? 0 : 1, y: portalExiting ? -6 : 0 }}
+        transition={{ duration: 0.28, ease: 'easeOut' }}
+        className="pointer-events-none fixed inset-x-0 top-3 z-30 flex flex-col items-center px-4 text-center"
+      >
         <p className="rounded-full bg-[#05030B]/70 px-3 py-0.5 font-mono text-[10px] tracking-[0.28em] text-gold-champagne/90 backdrop-blur-sm">
           {'\u2726'} 143 LANGUAGES {'\u00B7'} ONE FACE {'\u2726'}
         </p>
@@ -169,9 +197,9 @@ export default function PortraitScene({
             </button>
           )}
         </div>
-      </header>
+      </motion.header>
 
-      {/* Bottom Center Editorial Caption & Gold CTA — smoothly fades out whenever zoomed > 1.20x (zero overlap!) */}
+      {/* Bottom Center Editorial Caption & Gold CTA — smoothly fades out whenever zoomed > 1.20x or exiting into portal */}
       <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex flex-col items-center px-4 text-center sm:bottom-5">
         <AnimatePresence>
           {showBottomCta && (
@@ -179,8 +207,8 @@ export default function PortraitScene({
               key="portrait-bottom-cta"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.28, ease: 'easeOut' }}
               className="flex flex-col items-center"
             >
               <p
@@ -194,7 +222,8 @@ export default function PortraitScene({
               <button
                 type="button"
                 data-ui-interactive="true"
-                onClick={onOpenLetter}
+                disabled={portalExiting}
+                onClick={handleTriggerPortal}
                 className="pointer-events-auto mt-2 inline-flex items-center justify-center gap-2 rounded-full border border-[#FFF3D6]/70 bg-gradient-to-r from-[#E2B97C] via-[#F5DBA8] to-[#E2B97C] px-6 py-2 text-xs font-semibold tracking-[0.07em] text-[#140812] shadow-[0_0_24px_rgba(242,207,160,0.34)] transition-all duration-300 hover:brightness-105 hover:shadow-[0_0_30px_rgba(242,207,160,0.48)] active:scale-[0.985] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-champagne sm:px-7 sm:py-2.5 sm:text-[13px]"
               >
                 <span>Open My Letter</span>
@@ -206,7 +235,13 @@ export default function PortraitScene({
       </div>
 
       {/* Bottom Left Discreet Frosted Glass Navigation & Replay Pills */}
-      <div className="pointer-events-auto fixed bottom-5 left-5 z-40 flex items-center gap-2">
+      <motion.div
+        animate={{ opacity: portalExiting ? 0 : 1, y: portalExiting ? 6 : 0 }}
+        transition={{ duration: 0.28, ease: 'easeOut' }}
+        className={`fixed bottom-5 left-5 z-40 flex items-center gap-2 ${
+          portalExiting ? 'pointer-events-none' : 'pointer-events-auto'
+        }`}
+      >
         <button
           type="button"
           data-ui-interactive="true"
@@ -228,7 +263,7 @@ export default function PortraitScene({
           <RotateCcw className="h-3.5 w-3.5 text-gold-champagne" strokeWidth={1.6} aria-hidden="true" />
           <span className="hidden md:inline">Replay Reveal</span>
         </button>
-      </div>
+      </motion.div>
     </motion.section>
   );
 }

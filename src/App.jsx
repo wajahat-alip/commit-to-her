@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import FlightScene from './scenes/FlightScene';
 import HeartScene from './scenes/HeartScene';
@@ -60,69 +60,133 @@ export default function App() {
   const [lilyMood, setLilyMood] = useState(
     inspection.initialStage === 'booking' ? 'booking' : 'waiting'
   );
+  const [portalToLetter, setPortalToLetter] = useState(false);
+  const [letterFromPortal, setLetterFromPortal] = useState(false);
+  const portalTimersRef = useRef({ mountLetter: null, unmountPortrait: null });
   const { isPlaying, toggleMusic } = useAmbientAudio();
 
+  const clearPortalTimers = useCallback(() => {
+    if (portalTimersRef.current.mountLetter) {
+      window.clearTimeout(portalTimersRef.current.mountLetter);
+      portalTimersRef.current.mountLetter = null;
+    }
+    if (portalTimersRef.current.unmountPortrait) {
+      window.clearTimeout(portalTimersRef.current.unmountPortrait);
+      portalTimersRef.current.unmountPortrait = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearPortalTimers(), [clearPortalTimers]);
+
   const handleFlightHandoff = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActiveRotDeg(null);
     setStage('heart');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleOpenRose = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActiveRoseTime(null);
     setActiveRoseZoom(false);
     setStage('rose');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleOpenPortrait = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActivePortraitTime(null);
     setStage('portrait');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleBackToPortrait = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActivePortraitTime(null);
     setStage('portrait');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleStepInsideLetter = useCallback(() => {
-    setStage('letter');
-  }, []);
+    if (portalToLetter) return;
+    clearPortalTimers();
+    setPortalToLetter(true);
+
+    // t = 0.48s: mount LetterScene at z-20 directly beneath the parting 3D golden silk curtain (z-30)
+    portalTimersRef.current.mountLetter = window.setTimeout(() => {
+      portalTimersRef.current.mountLetter = null;
+      setLetterFromPortal(true);
+      setStage('letter');
+    }, 480);
+
+    // t = 1.58s: cleanly unmount PortraitScene after all parting golden words have dissolved to alpha = 0
+    portalTimersRef.current.unmountPortrait = window.setTimeout(() => {
+      portalTimersRef.current.unmountPortrait = null;
+      setPortalToLetter(false);
+    }, 1580);
+  }, [portalToLetter, clearPortalTimers]);
 
   const handleOpenQuestion = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setLilyMood('waiting');
     setStage('question');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleOpenBooking = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setLilyMood('booking');
     setStage('booking');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleBackToHeart = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActiveRotDeg(null);
     setStage('heart');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleBackToRose = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActiveRoseTime(null);
     setActiveRoseZoom(false);
     setStage('rose');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleBackToLetter = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setStage('letter');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleBackToQuestion = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setLilyMood('waiting');
     setStage('question');
-  }, []);
+  }, [clearPortalTimers]);
 
   const handleReplayFlight = useCallback(() => {
+    clearPortalTimers();
+    setPortalToLetter(false);
+    setLetterFromPortal(false);
     setActiveRotDeg(null);
     setLilyMood('waiting');
     setFlightRunKey((k) => k + 1);
     setStage('flight');
-  }, []);
+  }, [clearPortalTimers]);
 
   const showLilyBackdrop = stage === 'question' || stage === 'booking';
 
@@ -164,12 +228,13 @@ export default function App() {
           />
         )}
 
-        {stage === 'portrait' && (
+        {(stage === 'portrait' || portalToLetter) && (
           <PortraitScene
             key="portrait"
             onOpenLetter={handleStepInsideLetter}
             onBackToRose={handleBackToRose}
             lockedTime={activePortraitTime}
+            portalExiting={portalToLetter}
           />
         )}
 
@@ -178,6 +243,7 @@ export default function App() {
             key="letter"
             onBackToRose={handleBackToPortrait}
             onUnlockBooking={handleOpenQuestion}
+            enteredFromPortal={letterFromPortal}
           />
         )}
 

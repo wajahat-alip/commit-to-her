@@ -11,7 +11,12 @@ import { STORY_CONFIG } from '../../config/storyConfig';
  * - Layer 3 (z-30): Front opaque cotton-linen pocket (left, right, bottom folded triangular flaps) strictly IN FRONT of Layer 2
  * - Layer 4 (z-40 closed -> z-12 once hinged past -90deg): Top triangular flap + unobstructed postmark/stamp + crimson wax seal
  */
-export default function VintageEnvelope({ envelopeState, onSealTap, onReadMore }) {
+export default function VintageEnvelope({
+  envelopeState,
+  onSealTap,
+  onReadMore,
+  enteredFromPortal = false,
+}) {
   const isClosed = envelopeState === 'closed';
   const isOpening = envelopeState === 'opening' || envelopeState === 'teaser';
   const isExtracting = envelopeState === 'teaser';
@@ -294,6 +299,25 @@ export default function VintageEnvelope({ envelopeState, onSealTap, onReadMore }
           </div>
         </motion.div>
 
+        {/* Single Diagonal Molten-Gold Sheen Sweep on Portal Settling (1.22s - 1.75s global => 0.74s local delay) */}
+        {enteredFromPortal && isClosed && (
+          <div
+            className="pointer-events-none absolute inset-0 z-[45] overflow-hidden rounded-[6px]"
+            aria-hidden="true"
+          >
+            <motion.div
+              initial={{ x: '-135%' }}
+              animate={{ x: '145%' }}
+              transition={{ delay: 0.74, duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+              className="h-full w-full"
+              style={{
+                background:
+                  'linear-gradient(115deg, transparent 30%, rgba(255, 236, 190, 0.26) 50%, transparent 70%)',
+              }}
+            />
+          </div>
+        )}
+
         {/* Sculpted Crimson Wax Seal (#9E2A3B) + Gold Sparkles — dissolves cleanly (0.0s -> 0.35s) with ZERO ghosting */}
         <div className="pointer-events-none absolute left-1/2 top-[53.5%] z-50 -translate-x-1/2 -translate-y-1/2">
           <AnimatePresence>
@@ -336,11 +360,35 @@ export default function VintageEnvelope({ envelopeState, onSealTap, onReadMore }
                   className="pointer-events-none absolute inset-0 rounded-full border border-gold-champagne/65"
                 />
 
-                <svg
-                  viewBox="0 0 96 96"
-                  className="h-full w-full drop-shadow-[0_8px_14px_rgba(45,10,18,0.52)]"
-                  aria-hidden="true"
+                {enteredFromPortal && (
+                  <motion.span
+                    initial={{ scale: 0.92, opacity: 0 }}
+                    animate={{ scale: [0.95, 1.28, 1.14], opacity: [0, 0.78, 0] }}
+                    transition={{ delay: 0.76, duration: 0.52, ease: 'easeInOut' }}
+                    className="pointer-events-none absolute -inset-2.5 rounded-full"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(242, 207, 160, 0.48) 0%, rgba(185, 53, 73, 0.28) 52%, transparent 76%)',
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+
+                <motion.div
+                  initial={false}
+                  animate={enteredFromPortal ? { scale: [1, 1.08, 1] } : { scale: 1 }}
+                  transition={
+                    enteredFromPortal
+                      ? { delay: 0.76, duration: 0.5, ease: 'easeInOut' }
+                      : { duration: 0.2 }
+                  }
+                  className="h-full w-full"
                 >
+                  <svg
+                    viewBox="0 0 96 96"
+                    className="h-full w-full drop-shadow-[0_8px_14px_rgba(45,10,18,0.52)]"
+                    aria-hidden="true"
+                  >
                   <defs>
                     <radialGradient id="waxBody" cx="36%" cy="32%" r="68%">
                       <stop offset="0%" stopColor="#C9465B" />
@@ -380,7 +428,8 @@ export default function VintageEnvelope({ envelopeState, onSealTap, onReadMore }
                   >
                     W
                   </text>
-                </svg>
+                  </svg>
+                </motion.div>
               </motion.button>
             )}
           </AnimatePresence>
@@ -395,7 +444,11 @@ export default function VintageEnvelope({ envelopeState, onSealTap, onReadMore }
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            transition={{ delay: 0.25, duration: 0.45 }}
+            transition={
+              enteredFromPortal
+                ? { delay: 0.84, duration: 0.4, ease: 'easeOut' }
+                : { delay: 0.25, duration: 0.45 }
+            }
             className="mt-7 font-mono text-[11px] tracking-[0.22em] text-gold-champagne/92"
           >
             TAP THE WAX SEAL TO OPEN

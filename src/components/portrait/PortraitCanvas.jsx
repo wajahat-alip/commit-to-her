@@ -58,6 +58,11 @@ function easeInOutQuart(x) {
   return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
 }
 
+function easeInOutCubic(x) {
+  const t = clamp(x, 0, 1);
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 function loadPrivatePortraitImage() {
   return new Promise((resolve) => {
     let idx = 0;
@@ -806,6 +811,7 @@ const BG_FS = `
 precision mediump float;
 uniform float uAsp;
 uniform float uT;
+uniform float uPortalProgress;
 varying vec2 vNdc;
 
 void main() {
@@ -818,7 +824,10 @@ void main() {
   // Wide, ultra-subtle #0D0612 fading seamlessly into #05030B (zero visible oval ring)
   vec3 outerCol = vec3(0.0196, 0.0118, 0.0431);  // #05030B
   vec3 centerCol = vec3(0.0510, 0.0235, 0.0706); // #0D0612
-  gl_FragColor = vec4(mix(outerCol, centerCol, clamp(glow, 0.0, 1.0)), 1.0);
+  float bgAlpha = uPortalProgress <= 0.0001
+    ? 1.0
+    : (1.0 - smoothstep(0.24, 0.44, uPortalProgress));
+  gl_FragColor = vec4(mix(outerCol, centerCol, clamp(glow, 0.0, 1.0)), bgAlpha);
 }
 `;
 
@@ -862,6 +871,7 @@ void main() {
 
 const STAR_FS = `
 precision mediump float;
+uniform float uStarFade;
 varying float vAlpha;
 varying vec3 vCol;
 varying float vKind;
@@ -873,11 +883,11 @@ void main() {
   float falloff = vKind > 0.5
     ? exp(-r2 * 10.0) * (1.0 - smoothstep(0.12, 0.25, r2))
     : exp(-r2 * 22.0) * (1.0 - smoothstep(0.14, 0.25, r2));
-  gl_FragColor = vec4(vCol, vAlpha * falloff);
+  gl_FragColor = vec4(vCol, vAlpha * falloff * uStarFade);
 }
 `;
 
-// Calibrated Collision-Free GPU-Instanced 3D Kinetic Typography Shaders (with Click Ripple & Row Counter-Glide)
+// Calibrated Collision-Free GPU-Instanced 3D Kinetic Typography Shaders (with Click Ripple, Row Counter-Glide & Gated Silk Portal)
 const WORD_VS = `
 attribute vec2 aCorner;     // per-vertex [-0.5 .. +0.5]
 attribute vec4 aHomeRect;   // per-instance: (homeU, homeV, wUV, hUV)
@@ -897,6 +907,7 @@ uniform float uPressEnergy;
 uniform vec2 uClickUV;
 uniform float uClickAge;
 uniform float uClickActive;
+uniform float uPortalProgress;
 uniform float uMacroAmt;
 uniform float uTime;
 uniform float uPassBucket; // 0.0 = resting tapestry, 1.0 = mid lift tier, 2.0 = foreground lifted words
@@ -908,6 +919,8 @@ varying float vHoldField;
 varying float vRippleAmp;
 varying float vMacroGlow;
 varying float vDepthDim;
+varying float vPortalFade;
+varying float vPortalDist;
 
 void main() {
   vec2 homeUV = aHomeRect.xy;
@@ -942,8 +955,24 @@ void main() {
   float rippleAmp = uClickActive * waveBand * waveFade;
   vec2 rippleOffset = (clickDir * (0.014 * rippleAmp)) / aspect;
 
-  // Clean 3-tier Z-bucket draw order with standard alpha blending (supports hover, hold & click ripple!)
-  float liftMetric = clamp(max(hoverField, max(holdField, rippleAmp)), 0.0, 1.0);
+  // --- PORTAL VERTEX MATH PREP (GATED BY uPortalProgress) ---
+  float p = clamp(uPortalProgress, 0.0, 1.0);
+  float curtainP = smoothstep(0.04, 0.94, p);
+  float curtainEase = curtainP * curtainP * (3.0 - 2.0 * curtainP);
+
+  vec2 portalDelta = homeUV - vec2(0.50, 0.46);
+  float portalDist = length(portalDelta * aspect);
+  float portalSide = portalDelta.x >= 0.0 ? 1.0 : -1.0;
+
+  // Calibrated with camera zoom + 3D perspective so parting golden curtains frame the rising envelope at t=0.5s-1.2s
+  float partX = portalSide * (0.24 + 0.11 * exp(-abs(portalDelta.x) * 2.6)) * curtainEase;
+  float partY = portalDelta.y * 0.16 * curtainEase;
+  float portalZ = (0.22 + 0.30 * exp(-portalDist * portalDist * 4.2)) * curtainEase;
+  float portalScale = 1.0 + 0.16 * curtainEase * exp(-portalDist * 1.4);
+  float portalTilt = portalSide * 0.075 * curtainEase;
+
+  // Clean 3-tier Z-bucket draw order with standard alpha blending (supports hover, hold, ripple & portal!)
+  float liftMetric = clamp(max(max(hoverField, holdField), max(rippleAmp, portalZ * 0.9)), 0.0, 1.0);
   bool inBucket =
     (uPassBucket < 0.5 && liftMetric < 0.08) ||
     (uPassBucket >= 0.5 && uPassBucket < 1.5 && liftMetric >= 0.08 && liftMetric < 0.45) ||
@@ -958,6 +987,8 @@ void main() {
     vRippleAmp = 0.0;
     vMacroGlow = 0.0;
     vDepthDim = 1.0;
+    vPortalFade = 0.0;
+    vPortalDist = 0.0;
     return;
   }
 
@@ -980,15 +1011,32 @@ void main() {
   float tilt = sin(uTime * 1.15 + rowPhase) * (0.022 * hoverField + 0.028 * holdField)
              + 0.035 * rippleAmp * rowDir;
 
+  float baseCt = cos(tilt);
+  float baseSt = sin(tilt);
+  vec2 baseLocalAspect = vec2(aCorner.x * wordSizeUV.x * uPortraitAspect, aCorner.y * wordSizeUV.y) * wordScale;
+  vec2 baseRotAspect = vec2(baseLocalAspect.x * baseCt - baseLocalAspect.y * baseSt, baseLocalAspect.x * baseSt + baseLocalAspect.y * baseCt);
+  vec2 baseRotatedLocal = vec2(baseRotAspect.x / uPortraitAspect, baseRotAspect.y);
+
+  // Sample photo luminance/color before portal parting so parting words carry their molten-gold glow outward!
+  // (When p == 0.0, this is 100% identical to movedCenterUV + rotatedLocal!)
+  vec2 samplePortraitUV = movedCenterUV + baseRotatedLocal;
+  vSampleUV = clamp(samplePortraitUV, vec2(0.001), vec2(0.999));
+
+  // Apply gated portal silk-curtain split ONLY when p > 0.0 (strictly 0.0 / 1.0 identity when p == 0.0!)
+  movedCenterUV += vec2(partX, partY);
+  zLift += portalZ;
+  wordScale *= portalScale;
+  tilt += portalTilt;
+  vPortalFade = p;
+  vPortalDist = portalDist;
+
   float ct = cos(tilt);
   float st = sin(tilt);
   vec2 localAspect = vec2(aCorner.x * wordSizeUV.x * uPortraitAspect, aCorner.y * wordSizeUV.y) * wordScale;
   vec2 rotatedAspect = vec2(localAspect.x * ct - localAspect.y * st, localAspect.x * st + localAspect.y * ct);
   vec2 rotatedLocal = vec2(rotatedAspect.x / uPortraitAspect, rotatedAspect.y);
 
-  // Pass moved pixel UV so face & hand stay 100% razor-sharp while words glide smoothly across them
   vec2 pixelPortraitUV = movedCenterUV + rotatedLocal;
-  vSampleUV = clamp(pixelPortraitUV, vec2(0.001), vec2(0.999));
   vHoverField = hoverField;
   vHoldField = holdField;
   vRippleAmp = rippleAmp;
@@ -1003,7 +1051,7 @@ void main() {
   vec2 relUV = (pixelPortraitUV + macroDrift) - uCamCenter;
   vec2 screenRel = vec2(relUV.x, -relUV.y) * uZoom;
   float totalZ = zMacro + zLift;
-  float persp = uFocal / max(0.50, uFocal - totalZ);
+  float persp = uFocal / max(0.36, uFocal - totalZ);
   vec2 projRel = screenRel * persp;
 
   float ndcX = projRel.x * (2.0 * uPortSize.x / uResCss.x);
@@ -1036,6 +1084,8 @@ varying float vHoldField;
 varying float vRippleAmp;
 varying float vMacroGlow;
 varying float vDepthDim;
+varying float vPortalFade;
+varying float vPortalDist;
 
 void main() {
   // ABSOLUTE HARD RULE: final pixel alpha comes EXCLUSIVELY from the crisp glyph stroke mask!
@@ -1073,6 +1123,21 @@ void main() {
 
   float inkVisibility = smoothstep(0.035, 0.13, photoLum + spot * 0.08);
   float outAlpha = glyphAlpha * inkVisibility;
+
+  if (vPortalFade > 0.001) {
+    float shimmer = smoothstep(0.02, 0.38, vPortalFade) * (1.0 - smoothstep(0.62, 0.96, vPortalFade));
+    float subjectMask = smoothstep(0.025, 0.09, photoLum);
+    vec3 moltenCurtain = vec3(0.95, 0.75, 0.42);
+    finalCol = mix(finalCol, max(finalCol, moltenCurtain * (0.62 + 0.38 * lum)), shimmer * 0.72 * subjectMask);
+    finalCol = min(finalCol + vec3(0.20, 0.14, 0.07) * shimmer * subjectMask, vec3(0.99, 0.89, 0.70));
+    outAlpha = max(outAlpha, glyphAlpha * subjectMask * 0.82 * shimmer);
+
+    // Center words clear early so "For Dilawaiz" on the rising envelope is 100% unobstructed, while side curtains sweep past!
+    float centerDissolve = 1.0 - smoothstep(0.20, 0.48, vPortalFade - vPortalDist * 0.52);
+    float globalDissolve = 1.0 - smoothstep(0.72, 0.96, vPortalFade);
+    outAlpha *= centerDissolve * globalDissolve;
+  }
+
   if (outAlpha < 0.015) discard;
   gl_FragColor = vec4(finalCol, outAlpha);
   // --- FRAGMENT GRADING END ---
@@ -1090,16 +1155,19 @@ export default function PortraitCanvas({
   lockedTime = null,
   replayKey = 0,
   resetZoomKey = 0,
+  portalExiting = false,
   onPhaseChange,
   onHoverChange,
   onZoomChange,
 }) {
   const canvasRef = useRef(null);
   const lockedTimeRef = useRef(lockedTime);
+  const portalExitingRef = useRef(portalExiting);
   const callbacksRef = useRef({ onPhaseChange, onHoverChange, onZoomChange });
   const controlApiRef = useRef({ replay: null, resetZoom: null });
 
   lockedTimeRef.current = lockedTime;
+  portalExitingRef.current = portalExiting;
   callbacksRef.current = { onPhaseChange, onHoverChange, onZoomChange };
 
   useEffect(() => {
@@ -1120,7 +1188,8 @@ export default function PortraitCanvas({
 
     const glOpts = {
       antialias: true,
-      alpha: false,
+      alpha: true,
+      premultipliedAlpha: false,
       powerPreference: 'high-performance',
     };
     let isWebGL2 = false;
@@ -1186,6 +1255,7 @@ export default function PortraitCanvas({
       aQuad: gl.getAttribLocation(bgP.prog, 'aQuad'),
       uAsp: gl.getUniformLocation(bgP.prog, 'uAsp'),
       uT: gl.getUniformLocation(bgP.prog, 'uT'),
+      uPortalProgress: gl.getUniformLocation(bgP.prog, 'uPortalProgress'),
     };
 
     const starLoc = {
@@ -1193,6 +1263,7 @@ export default function PortraitCanvas({
       aMeta: gl.getAttribLocation(starP.prog, 'aMeta'),
       uT: gl.getUniformLocation(starP.prog, 'uT'),
       uDpr: gl.getUniformLocation(starP.prog, 'uDpr'),
+      uStarFade: gl.getUniformLocation(starP.prog, 'uStarFade'),
     };
 
     const wordLoc = {
@@ -1215,6 +1286,7 @@ export default function PortraitCanvas({
       uClickUV: gl.getUniformLocation(wordP.prog, 'uClickUV'),
       uClickAge: gl.getUniformLocation(wordP.prog, 'uClickAge'),
       uClickActive: gl.getUniformLocation(wordP.prog, 'uClickActive'),
+      uPortalProgress: gl.getUniformLocation(wordP.prog, 'uPortalProgress'),
       uMacroAmt: gl.getUniformLocation(wordP.prog, 'uMacroAmt'),
       uTime: gl.getUniformLocation(wordP.prog, 'uTime'),
       uPassBucket: gl.getUniformLocation(wordP.prog, 'uPassBucket'),
@@ -1371,6 +1443,12 @@ export default function PortraitCanvas({
       clickUV: [0.5, 0.5],
       clickAge: 10.0,
       clickActive: 0.0,
+      portalProgress: 0.0,
+      portalCapturedStart: false,
+      portalStartNow: 0,
+      portalStartZoom: 1.0,
+      portalStartU: 0.5,
+      portalStartV: 0.5,
       lastReportedZoom: initReady ? 1.0 : MACRO_ZOOM,
     };
 
@@ -1405,6 +1483,7 @@ export default function PortraitCanvas({
     };
 
     const onPointerMove = (e) => {
+      if (portalExitingRef.current) return;
       if (!state.holdingPress && isInteractiveUiTarget(e.target)) {
         if (state.pointerInside) {
           state.pointerInside = false;
@@ -1447,6 +1526,7 @@ export default function PortraitCanvas({
     };
 
     const onPointerDown = (e) => {
+      if (portalExitingRef.current) return;
       if (e.button !== 0 || isInteractiveUiTarget(e.target)) return;
       const { u, v } = screenToPortraitUV(e.clientX, e.clientY);
       if (!isInsidePortraitFrame(u, v)) return;
@@ -1482,6 +1562,7 @@ export default function PortraitCanvas({
     };
 
     const onWheel = (e) => {
+      if (portalExitingRef.current) return;
       if (isInteractiveUiTarget(e.target)) return;
       if (state.revealTime < REVEAL_READY_SEC - 0.2) return;
       e.preventDefault();
@@ -1601,51 +1682,75 @@ export default function PortraitCanvas({
         callbacksRef.current.onPhaseChange?.(nextPhase);
       }
 
-      if (rt < PHASE1_END) {
-        const driftX = Math.sin(state.animTime * 0.55) * 0.0018;
-        const driftY = Math.cos(state.animTime * 0.45) * 0.0014;
-        state.zoom = MACRO_ZOOM;
-        state.macroAmt = 1.0;
-        state.camCenterU = HERO_FOCAL_U + driftX;
-        state.camCenterV = HERO_FOCAL_V + driftY;
-      } else if (rt < PHASE2_END && !state.userZoomActive && !state.holdingPress) {
-        const p = clamp((rt - PHASE1_END) / (PHASE2_END - PHASE1_END), 0, 1);
-        const eased = easeInOutQuart(p);
-        state.zoom = MACRO_ZOOM * Math.pow(1 / MACRO_ZOOM, eased);
-        state.macroAmt = 1.0 - eased;
-        state.camCenterU = HERO_FOCAL_U + (0.5 - HERO_FOCAL_U) * eased;
-        state.camCenterV = HERO_FOCAL_V + (0.5 - HERO_FOCAL_V) * eased;
+      if (portalExitingRef.current) {
+        if (!state.portalCapturedStart) {
+          state.portalCapturedStart = true;
+          state.portalStartNow = now;
+          state.portalStartZoom = state.zoom;
+          state.portalStartU = state.camCenterU;
+          state.portalStartV = state.camCenterV;
+          state.holdingPress = false;
+          state.pointerInside = false;
+        }
+        // Strict wall-clock sync with App.jsx 480ms / 1580ms timers regardless of device FPS
+        state.portalProgress = clamp((now - state.portalStartNow) / 1500, 0.0, 1.0);
+        const portalEase = easeInOutCubic(state.portalProgress);
+        state.macroAmt = 0.0;
+        state.camCenterU = state.portalStartU + (0.50 - state.portalStartU) * portalEase;
+        state.camCenterV = state.portalStartV + (0.46 - state.portalStartV) * portalEase;
+        state.zoom = state.portalStartZoom + (2.15 - state.portalStartZoom) * portalEase;
       } else {
-        state.macroAmt += (0.0 - state.macroAmt) * (1 - Math.exp(-dtSmooth * 6.0));
-        const desiredZoom = state.holdingPress
-          ? Math.max(HOLD_ZOOM, state.userZoomTarget)
-          : state.userZoomActive
-            ? state.userZoomTarget
-            : 1.0;
-        const desiredU = state.holdingPress
-          ? state.pressFocalU
-          : state.userZoomActive
-            ? state.userCenterU
-            : 0.5;
-        const desiredV = state.holdingPress
-          ? state.pressFocalV
-          : state.userZoomActive
-            ? state.userCenterV
-            : 0.5;
+        if (state.portalCapturedStart || state.portalProgress > 0) {
+          state.portalCapturedStart = false;
+          state.portalProgress = 0.0;
+        }
+        if (rt < PHASE1_END) {
+          const driftX = Math.sin(state.animTime * 0.55) * 0.0018;
+          const driftY = Math.cos(state.animTime * 0.45) * 0.0014;
+          state.zoom = MACRO_ZOOM;
+          state.macroAmt = 1.0;
+          state.camCenterU = HERO_FOCAL_U + driftX;
+          state.camCenterV = HERO_FOCAL_V + driftY;
+        } else if (rt < PHASE2_END && !state.userZoomActive && !state.holdingPress) {
+          const p = clamp((rt - PHASE1_END) / (PHASE2_END - PHASE1_END), 0, 1);
+          const eased = easeInOutQuart(p);
+          state.zoom = MACRO_ZOOM * Math.pow(1 / MACRO_ZOOM, eased);
+          state.macroAmt = 1.0 - eased;
+          state.camCenterU = HERO_FOCAL_U + (0.5 - HERO_FOCAL_U) * eased;
+          state.camCenterV = HERO_FOCAL_V + (0.5 - HERO_FOCAL_V) * eased;
+        } else {
+          state.macroAmt += (0.0 - state.macroAmt) * (1 - Math.exp(-dtSmooth * 6.0));
+          const desiredZoom = state.holdingPress
+            ? Math.max(HOLD_ZOOM, state.userZoomTarget)
+            : state.userZoomActive
+              ? state.userZoomTarget
+              : 1.0;
+          const desiredU = state.holdingPress
+            ? state.pressFocalU
+            : state.userZoomActive
+              ? state.userCenterU
+              : 0.5;
+          const desiredV = state.holdingPress
+            ? state.pressFocalV
+            : state.userZoomActive
+              ? state.userCenterV
+              : 0.5;
 
-        const kCam = 1 - Math.exp(-dtSmooth * 5.2);
-        state.zoom += (desiredZoom - state.zoom) * kCam;
-        state.camCenterU += (desiredU - state.camCenterU) * kCam;
-        state.camCenterV += (desiredV - state.camCenterV) * kCam;
+          const kCam = 1 - Math.exp(-dtSmooth * 5.2);
+          state.zoom += (desiredZoom - state.zoom) * kCam;
+          state.camCenterU += (desiredU - state.camCenterU) * kCam;
+          state.camCenterV += (desiredV - state.camCenterV) * kCam;
 
-        if (Math.abs(state.zoom - state.lastReportedZoom) > 0.03) {
-          state.lastReportedZoom = state.zoom;
-          callbacksRef.current.onZoomChange?.(state.zoom);
+          if (Math.abs(state.zoom - state.lastReportedZoom) > 0.03) {
+            state.lastReportedZoom = state.zoom;
+            callbacksRef.current.onZoomChange?.(state.zoom);
+          }
         }
       }
 
-      const targetCursor = state.pointerInside || state.holdingPress ? 1.0 : 0.0;
-      const targetPress = state.holdingPress ? 1.0 : 0.0;
+      const targetCursor =
+        !portalExitingRef.current && (state.pointerInside || state.holdingPress) ? 1.0 : 0.0;
+      const targetPress = !portalExitingRef.current && state.holdingPress ? 1.0 : 0.0;
       state.cursorActive += (targetCursor - state.cursorActive) * (1 - Math.exp(-dt * 8));
       state.pressEnergy += (targetPress - state.pressEnergy) * (1 - Math.exp(-dt * 6));
       if (state.clickActive > 0.5) {
@@ -1656,41 +1761,56 @@ export default function PortraitCanvas({
       }
 
       const asp = canvas.width / Math.max(1, canvas.height);
+      const pProg = state.portalProgress;
+      const isPortalActive = pProg > 0.0001;
 
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
-      gl.clearColor(0.0196, 0.0118, 0.0431, 1.0);
+      if (isPortalActive) {
+        gl.clearColor(0.0, 0.0, 0.0, 0.0);
+      } else {
+        gl.clearColor(0.0196, 0.0118, 0.0431, 1.0);
+      }
       gl.clear(gl.COLOR_BUFFER_BIT);
 
-      // Pass 0: Pure dark #05030B midnight cosmos backdrop
-      gl.disable(gl.BLEND);
-      disableAllAttribs();
-      gl.useProgram(bgP.prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-      gl.enableVertexAttribArray(bgLoc.aQuad);
-      gl.vertexAttribPointer(bgLoc.aQuad, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform1f(bgLoc.uAsp, asp);
-      gl.uniform1f(bgLoc.uT, state.animTime);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      // Pass 0 & Pass 1: Midnight cosmos backdrop + stars (fades out cleanly across 0.24..0.44 during portal)
+      if (pProg < 0.45) {
+        gl.disable(gl.BLEND);
+        disableAllAttribs();
+        gl.useProgram(bgP.prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+        gl.enableVertexAttribArray(bgLoc.aQuad);
+        gl.vertexAttribPointer(bgLoc.aQuad, 2, gl.FLOAT, false, 0, 0);
+        gl.uniform1f(bgLoc.uAsp, asp);
+        gl.uniform1f(bgLoc.uT, state.animTime);
+        gl.uniform1f(bgLoc.uPortalProgress, pProg);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      // Pass 1: Twinkling distant stars + faint champagne dust motes
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      disableAllAttribs();
-      gl.useProgram(starP.prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
-      gl.enableVertexAttribArray(starLoc.aPos);
-      gl.vertexAttribPointer(starLoc.aPos, 3, gl.FLOAT, false, 24, 0);
-      gl.enableVertexAttribArray(starLoc.aMeta);
-      gl.vertexAttribPointer(starLoc.aMeta, 3, gl.FLOAT, false, 24, 12);
-      gl.uniform1f(starLoc.uT, state.animTime);
-      gl.uniform1f(starLoc.uDpr, DPR);
-      gl.drawArrays(gl.POINTS, 0, starCount);
+        const starFade = isPortalActive ? 1.0 - smoothstep(0.24, 0.44, pProg) : 1.0;
+        gl.enable(gl.BLEND);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+        disableAllAttribs();
+        gl.useProgram(starP.prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
+        gl.enableVertexAttribArray(starLoc.aPos);
+        gl.vertexAttribPointer(starLoc.aPos, 3, gl.FLOAT, false, 24, 0);
+        gl.enableVertexAttribArray(starLoc.aMeta);
+        gl.vertexAttribPointer(starLoc.aMeta, 3, gl.FLOAT, false, 24, 12);
+        gl.uniform1f(starLoc.uT, state.animTime);
+        gl.uniform1f(starLoc.uDpr, DPR);
+        gl.uniform1f(starLoc.uStarFade, starFade);
+        gl.drawArrays(gl.POINTS, 0, starCount);
+      }
 
-      // Pass 2: PURE GPU-Instanced Crisp Typography Strokes ONLY (ZERO photo underlay, standard alpha blending!)
+      // Pass 2: PURE GPU-Instanced Crisp Typography Strokes ONLY (alpha-preserving blend keeps normal mode 100% opaque & identical to f962378)
       if (ready && spriteTex && photoTex && instanceBuf && instanceCount > 0) {
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.blendFuncSeparate(
+          gl.SRC_ALPHA,
+          gl.ONE_MINUS_SRC_ALPHA,
+          gl.ONE,
+          gl.ONE_MINUS_SRC_ALPHA
+        );
         disableAllAttribs();
         gl.useProgram(wordP.prog);
 
@@ -1734,13 +1854,19 @@ export default function PortraitCanvas({
         gl.uniform2f(wordLoc.uClickUV, state.clickUV[0], state.clickUV[1]);
         gl.uniform1f(wordLoc.uClickAge, state.clickAge);
         gl.uniform1f(wordLoc.uClickActive, state.clickActive);
+        gl.uniform1f(wordLoc.uPortalProgress, pProg);
         gl.uniform1f(wordLoc.uMacroAmt, state.macroAmt);
         gl.uniform1f(wordLoc.uTime, state.animTime);
 
         gl.uniform1f(wordLoc.uPassBucket, 0.0);
         drawInstanced(gl.TRIANGLES, 0, 6, instanceCount);
 
-        if (state.cursorActive > 0.01 || state.pressEnergy > 0.01 || state.clickActive > 0.5) {
+        if (
+          isPortalActive ||
+          state.cursorActive > 0.01 ||
+          state.pressEnergy > 0.01 ||
+          state.clickActive > 0.5
+        ) {
           gl.uniform1f(wordLoc.uPassBucket, 1.0);
           drawInstanced(gl.TRIANGLES, 0, 6, instanceCount);
 
@@ -1784,7 +1910,9 @@ export default function PortraitCanvas({
   return (
     <canvas
       ref={canvasRef}
-      className="fixed inset-0 z-10 block h-full w-full cursor-grab bg-[#05030B] active:cursor-grabbing"
+      className={`fixed inset-0 z-10 block h-full w-full bg-transparent ${
+        portalExiting ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'
+      }`}
       style={{ touchAction: 'none' }}
       aria-label="Interactive pure typography 143-language golden portrait"
     />
