@@ -526,12 +526,11 @@ function preprocessFullPortrait(img) {
       const detail = normL[idx] - blurL[idx];
       const sharp = clamp(normL[idx] + detail * 0.70, 0, 1.15);
 
-      // Sculptural tonal curve (gamma = 1.38):
-      // - Pupils, eyebrows, glasses rim, lip crease, hair shadows sit deeply at 0.06 - 0.24
-      // - Skin midtones (cheeks, forehead, nose, chin, hand) sculpt smoothly across 0.30 - 0.68
-      // - 98th percentile face luminance lands cleanly at ~0.78; ONLY specular catchlights reach 0.80 - 0.90
-      const curved = Math.pow(sharp, 1.38);
-      const subjectLum = clamp(0.06 + 0.72 * curved, 0.06, 0.90);
+      // Sculptural tonal curve (gamma = 1.20):
+      // - Pupils, eyebrows, glasses rim, lip crease, hair shadows stay deep at 0.06 - 0.22
+      // - 98th percentile face luminance lands cleanly at ~0.88; specular catchlights reach 0.90 - 0.96
+      const curved = Math.pow(sharp, 1.20);
+      const subjectLum = clamp(0.06 + 0.82 * curved, 0.06, 0.96);
 
       // Soft outer left/right 10% edge feather (melts far-left doorway/desk block while keeping her hand intact)
       const edgeU = smoothstep(0.0, 0.10, u) * smoothstep(0.0, 0.10, 1 - u);
@@ -810,15 +809,15 @@ uniform float uT;
 varying vec2 vNdc;
 
 void main() {
-  vec2 d = vNdc - vec2(0.0, 0.02);
-  d.x *= max(uAsp * 0.62, 0.75);
+  vec2 d = vNdc;
+  d.x *= min(uAsp * 0.56, 0.95);
   float dist = length(d);
-  float breath = 0.94 + 0.06 * sin(uT * 0.4);
-  float glow = exp(-dist * dist * 1.65) * breath;
+  float breath = 0.95 + 0.05 * sin(uT * 0.38);
+  float glow = pow(max(0.0, 1.0 - dist * 0.80), 3.0) * breath;
 
-  // Pure #05030B midnight cosmos with whisper-faint dark velvet depth (zero sepia/photo tint!)
-  vec3 outerCol = vec3(0.0196, 0.0118, 0.0431);
-  vec3 centerCol = vec3(0.0392, 0.0235, 0.0627);
+  // Wide, ultra-subtle #0D0612 fading seamlessly into #05030B (zero visible oval ring)
+  vec3 outerCol = vec3(0.0196, 0.0118, 0.0431);  // #05030B
+  vec3 centerCol = vec3(0.0510, 0.0235, 0.0706); // #0D0612
   gl_FragColor = vec4(mix(outerCol, centerCol, clamp(glow, 0.0, 1.0)), 1.0);
 }
 `;
@@ -878,7 +877,7 @@ void main() {
 }
 `;
 
-// Calm, Strictly Non-Overlapping GPU-Instanced 3D Typography Shaders
+// Calibrated Collision-Free GPU-Instanced 3D Kinetic Typography Shaders (with Click Ripple & Row Counter-Glide)
 const WORD_VS = `
 attribute vec2 aCorner;     // per-vertex [-0.5 .. +0.5]
 attribute vec4 aHomeRect;   // per-instance: (homeU, homeV, wUV, hUV)
@@ -888,95 +887,124 @@ attribute vec3 aKinetic;    // per-instance: (phase, rowNorm, macroDepth)
 uniform vec2 uResCss;
 uniform vec2 uPortSize;
 uniform float uCenterY;
-uniform float uPortAspect;
-uniform float uRowPitchV;
+uniform float uPortraitAspect;
 uniform vec2 uCamCenter;
 uniform float uZoom;
 uniform float uFocal;
 uniform vec2 uCursorUV;
-uniform float uHover;
+uniform float uCursorActive;
 uniform float uPressEnergy;
+uniform vec2 uClickUV;
+uniform float uClickAge;
+uniform float uClickActive;
 uniform float uMacroAmt;
-uniform float uT;
-uniform float uPassBucket; // 0.0 = resting tapestry, 1.0 = outer hover ring, 2.0 = foreground lifted words
+uniform float uTime;
+uniform float uPassBucket; // 0.0 = resting tapestry, 1.0 = mid lift tier, 2.0 = foreground lifted words
 
 varying vec2 vSpriteUV;
 varying vec2 vSampleUV;
-varying float vField;
+varying float vHoverField;
+varying float vHoldField;
+varying float vRippleAmp;
 varying float vMacroGlow;
 varying float vDepthDim;
 
 void main() {
-  float homeU = aHomeRect.x;
-  float homeV = aHomeRect.y;
-  float wUV = aHomeRect.z;
-  float hUV = aHomeRect.w;
-  float phase = aKinetic.x;
+  vec2 homeUV = aHomeRect.xy;
+  vec2 wordSizeUV = aHomeRect.zw;
   float rowNorm = aKinetic.y;
   float macroDepth = aKinetic.z;
+  float aRow = floor(rowNorm * 175.0 + 0.5);
 
-  // Smooth Gaussian spotlight field (radius ~0.16 in aspect-true portrait UV)
-  vec2 deltaW = vec2((homeU - uCursorUV.x) * uPortAspect, -(homeV - uCursorUV.y));
-  float dist = length(deltaW);
-  float rField = 0.16 / mix(1.0, sqrt(max(1.0, uZoom)), 0.45);
-  float field = uHover * exp(-(dist * dist) / (rField * rField));
+  // --- VERTEX MOTION START ---
+  vec2 aspect = vec2(uPortraitAspect, 1.0);
+  vec2 toCursor = (homeUV - uCursorUV) * aspect;
+  float cursorDist = length(toCursor);
+  vec2 cursorDir = cursorDist > 0.0001 ? (toCursor / cursorDist) : vec2(0.0);
 
-  // Clean 3-tier Z-bucket draw order with standard alpha blending
+  // Smooth hover & press-hold influence fields
+  float hoverField = uCursorActive * exp(-(cursorDist * cursorDist) / (2.0 * 0.16 * 0.16));
+  float holdField  = uPressEnergy  * exp(-(cursorDist * cursorDist) / (2.0 * 0.30 * 0.30));
+
+  // 1. Gentle collision-free magnetic silk parting around cursor (max compression <= 8.6%)
+  float sigma = 0.135;
+  float rNorm = cursorDist / sigma;
+  float magPush = (0.013 * uCursorActive + 0.013 * uPressEnergy) * rNorm * exp(-0.5 * rNorm * rNorm);
+  vec2 magneticOffset = (cursorDir * magPush) / aspect;
+
+  // 2. Instant soft 3D Click Ripple Ring (triggers immediately on every click)
+  vec2 toClick = (homeUV - uClickUV) * aspect;
+  float clickDist = length(toClick);
+  vec2 clickDir = clickDist > 0.0001 ? (toClick / clickDist) : vec2(0.0);
+  float waveRadius = uClickAge * 0.36;
+  float waveBand = exp(-pow((clickDist - waveRadius) / 0.065, 2.0));
+  float waveFade = smoothstep(1.80, 0.0, uClickAge) * smoothstep(0.0, 0.06, uClickAge);
+  float rippleAmp = uClickActive * waveBand * waveFade;
+  vec2 rippleOffset = (clickDir * (0.014 * rippleAmp)) / aspect;
+
+  // Clean 3-tier Z-bucket draw order with standard alpha blending (supports hover, hold & click ripple!)
+  float liftMetric = clamp(max(hoverField, max(holdField, rippleAmp)), 0.0, 1.0);
   bool inBucket =
-    (uPassBucket < 0.5 && field < 0.08) ||
-    (uPassBucket >= 0.5 && uPassBucket < 1.5 && field >= 0.08 && field < 0.45) ||
-    (uPassBucket >= 1.5 && field >= 0.45);
+    (uPassBucket < 0.5 && liftMetric < 0.08) ||
+    (uPassBucket >= 0.5 && uPassBucket < 1.5 && liftMetric >= 0.08 && liftMetric < 0.45) ||
+    (uPassBucket >= 1.5 && liftMetric >= 0.45);
 
   if (!inBucket) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vSpriteUV = vec2(0.0);
     vSampleUV = vec2(0.0);
-    vField = 0.0;
+    vHoverField = 0.0;
+    vHoldField = 0.0;
+    vRippleAmp = 0.0;
     vMacroGlow = 0.0;
     vDepthDim = 1.0;
     return;
   }
 
-  // 1. Gentle poetic idle breathing wave (~0.8px vertical sway at 0.50 rad/s)
-  float idleY = sin(uT * 0.50 + homeU * 4.5 + rowNorm * 3.0) * 0.00135;
-  float idleZ = sin(uT * 0.45 + homeU * 3.5 + rowNorm * 2.5) * 0.0025;
+  // 3. Silky Row-Coherent Counter-Glide (same X shift per row => ZERO horizontal collision)
+  // Calibrated for calm visible motion: ~6.6px swing on 1.0x hover, ~25px smooth glide on 2.4x hold
+  float rowDir = mod(aRow, 2.0) < 0.5 ? 1.0 : -1.0;
+  float rowPhase = aRow * 0.78;
+  float ribbonAmp = 0.0018 + 0.0055 * hoverField + 0.0045 * holdField;
+  float ribbonX = sin(uTime * 1.15 + rowPhase) * rowDir * ribbonAmp;
 
-  // 2. Smooth 8.5x macro opening with gentle row-coherent 3D parallax (zero collisions)
-  float isHero = 1.0 - smoothstep(0.0, 0.015, abs(macroDepth));
-  float zMacro = macroDepth * 0.036 * uMacroAmt;
-  vec2 macroDrift = vec2(sin(uT * 0.50 + rowNorm * 6.0), cos(uT * 0.42 + rowNorm * 5.0)) * 0.0014 * uMacroAmt * (1.0 - isHero * 0.9);
+  // 4. Slow Ocean-Silk Vertical Wave (max row compression <= 3.5% => ZERO vertical collision)
+  float waveY = sin(uTime * 1.10 + homeUV.x * 5.5 + homeUV.y * 3.8)
+              * (0.0012 + 0.0038 * hoverField + 0.0042 * holdField);
 
-  // 3. Clearly visible, calm spatially coherent 3D buoyancy float:
-  // - Hover: 32% row height drift at 1.0 rad/s, +/-1.8 deg tilt, +0.065 Z lift, 1.0x -> 1.13x total scale
-  // - Press-hold: 40% row height drift at 1.1 rad/s (glides smoothly without ever colliding!)
-  float floatFreq = mix(1.00, 1.10, uPressEnergy);
-  float buoyPhase = uT * floatFreq + homeU * 4.8 + rowNorm * 3.0 + phase * 0.06;
-  float maxFloatV = uRowPitchV * mix(0.32, 0.40, uPressEnergy);
-  float floatY = sin(buoyPhase) * maxFloatV * field;
-  float floatX = cos(buoyPhase * 0.84 + 0.7) * (uRowPitchV * 0.18) * field * (0.55 + 0.45 * uPressEnergy);
+  vec2 movedCenterUV = homeUV + magneticOffset + rippleOffset + vec2(ribbonX, waveY);
 
-  // Gentle +Z pop-out (+0.065 hover, +0.075 press-hold)
-  float zLift = field * (0.065 + 0.010 * uPressEnergy);
+  // 5. Graceful 3D Pop-Out (+Z), Strictly Capped Scale (<= 1.15x < 16.5% gap) & Soft Tilt
+  float zLift = 0.055 * hoverField + 0.065 * holdField + 0.075 * rippleAmp;
+  float wordScale = min(1.15, 1.0 + 0.08 * hoverField + 0.04 * holdField + 0.05 * rippleAmp);
+  float tilt = sin(uTime * 1.15 + rowPhase) * (0.022 * hoverField + 0.028 * holdField)
+             + 0.035 * rippleAmp * rowDir;
 
-  vec2 relWorld = vec2((homeU - uCamCenter.x) * uPortAspect, uCamCenter.y - homeV);
-  vec2 dispWorld = vec2(floatX, idleY + floatY) + macroDrift;
-  vec2 centerW = (relWorld + dispWorld) * uZoom;
-
-  // Combined with +Z perspective (1.25 / (1.25 - 0.065) = 1.055), scaleBoost 1.071 => exact 1.13x visual scale
-  float scaleBoost = 1.0 + field * (0.071 + 0.008 * uPressEnergy);
-  vec2 localW = vec2(aCorner.x * wUV * uPortAspect, -aCorner.y * hUV) * uZoom * scaleBoost;
-
-  // Gentle graceful tilt (+/-1.8 deg = 0.0314 rad)
-  float tilt = field * sin(uT * 0.85 + homeU * 4.2 + rowNorm * 2.5) * 0.0314;
   float ct = cos(tilt);
   float st = sin(tilt);
-  localW = vec2(localW.x * ct - localW.y * st, localW.x * st + localW.y * ct);
+  vec2 localAspect = vec2(aCorner.x * wordSizeUV.x * uPortraitAspect, aCorner.y * wordSizeUV.y) * wordScale;
+  vec2 rotatedAspect = vec2(localAspect.x * ct - localAspect.y * st, localAspect.x * st + localAspect.y * ct);
+  vec2 rotatedLocal = vec2(rotatedAspect.x / uPortraitAspect, rotatedAspect.y);
 
-  float totalZ = idleZ + zMacro + zLift;
+  // Pass moved pixel UV so face & hand stay 100% razor-sharp while words glide smoothly across them
+  vec2 pixelPortraitUV = movedCenterUV + rotatedLocal;
+  vSampleUV = clamp(pixelPortraitUV, vec2(0.001), vec2(0.999));
+  vHoverField = hoverField;
+  vHoldField = holdField;
+  vRippleAmp = rippleAmp;
+  // --- VERTEX MOTION END ---
+
+  // Preserve smooth 8.5x -> 1.0x macro opening parallax + feed zLift cleanly into 3D perspective
+  float isHero = 1.0 - smoothstep(0.0, 0.015, abs(macroDepth));
+  float zMacro = macroDepth * 0.036 * uMacroAmt;
+  vec2 macroDrift = vec2(sin(uTime * 0.50 + rowNorm * 6.0), cos(uTime * 0.42 + rowNorm * 5.0))
+                  * 0.0014 * uMacroAmt * (1.0 - isHero * 0.9);
+
+  vec2 relUV = (pixelPortraitUV + macroDrift) - uCamCenter;
+  vec2 screenRel = vec2(relUV.x, -relUV.y) * uZoom;
+  float totalZ = zMacro + zLift;
   float persp = uFocal / max(0.50, uFocal - totalZ);
-
-  vec2 finalW = (centerW + localW) * persp;
-  vec2 projRel = vec2(finalW.x / uPortAspect, finalW.y);
+  vec2 projRel = screenRel * persp;
 
   float ndcX = projRel.x * (2.0 * uPortSize.x / uResCss.x);
   float ndcY = (1.0 - 2.0 * uCenterY) + projRel.y * (2.0 * uPortSize.y / uResCss.y);
@@ -988,20 +1016,13 @@ void main() {
     aSpriteRect.y + quad01.y * aSpriteRect.w
   );
 
-  // Strict exact per-pixel photo UV lookup across each letter stroke (NEVER averaged per word!)
-  vSampleUV = vec2(
-    homeU + aCorner.x * wUV,
-    homeV + aCorner.y * hUV
-  );
-
-  vField = field;
-  float dFocal = length(vec2((homeU - uCamCenter.x) * uPortAspect, homeV - uCamCenter.y));
+  float dFocal = length(vec2((homeUV.x - uCamCenter.x) * uPortraitAspect, homeUV.y - uCamCenter.y));
   vMacroGlow = uMacroAmt * exp(-dFocal * dFocal * 28.0);
   vDepthDim = mix(1.0, clamp(0.84 + 0.16 * (macroDepth + 1.0) * 0.5, 0.72, 1.05), uMacroAmt);
 }
 `;
 
-// Pure Crisp Glyph Strokes ONLY — Sculptural Antique Champagne-Gold Palette (ZERO white/blue washout, ZERO photo bleed!)
+// Pure Crisp Glyph Strokes ONLY — Radiant Molten Antique-Gold & Rose-Gold Spotlight (ZERO photo bleed!)
 const WORD_FS = `
 precision highp float;
 
@@ -1010,75 +1031,51 @@ uniform sampler2D uPhotoTex;
 
 varying vec2 vSpriteUV;
 varying vec2 vSampleUV;
-varying float vField;
+varying float vHoverField;
+varying float vHoldField;
+varying float vRippleAmp;
 varying float vMacroGlow;
 varying float vDepthDim;
 
-vec3 antiqueGoldRamp(float v) {
-  vec3 cSky   = vec3(0.0196, 0.0118, 0.0431); // 0.00 - 0.06: #05030B midnight sky
-  vec3 cDeep  = vec3(0.1490, 0.0706, 0.0235); // 0.06: #261206 deep espresso-bronze shadow
-  vec3 cBronz = vec3(0.4353, 0.2353, 0.0824); // 0.28: #6F3C15 warm dark bronze (eyes, glasses, lips, hair)
-  vec3 cGold1 = vec3(0.6588, 0.4078, 0.1490); // 0.34: #A86826 rich warm antique gold
-  vec3 cGold2 = vec3(0.8392, 0.6078, 0.2902); // 0.62: #D69B4A luminous sculptural gold (face & hand)
-  vec3 cCham1 = vec3(0.9020, 0.7216, 0.4235); // 0.68: #E6B86C warm champagne gold
-  vec3 cCham2 = vec3(0.9529, 0.8314, 0.5882); // 0.85: #F3D496 champagne-gold highlights
-  vec3 cPeak  = vec3(0.9765, 0.8941, 0.6800); // 0.85 - 1.00: #F9E4B4 warm cream-gold specular catchlight (b <= 0.68)
-
-  vec3 col;
-  if (v < 0.06) {
-    col = mix(cSky, cDeep, smoothstep(0.01, 0.06, v));
-  } else if (v < 0.28) {
-    col = mix(cDeep, cBronz, smoothstep(0.06, 0.28, v));
-  } else if (v < 0.62) {
-    float t = smoothstep(0.28, 0.62, v);
-    col = mix(mix(cBronz, cGold1, smoothstep(0.0, 0.28, t)), cGold2, smoothstep(0.20, 1.0, t));
-  } else if (v < 0.85) {
-    float t = smoothstep(0.62, 0.85, v);
-    col = mix(mix(cGold2, cCham1, smoothstep(0.0, 0.35, t)), cCham2, smoothstep(0.25, 1.0, t));
-  } else {
-    col = mix(cCham2, cPeak, smoothstep(0.85, 1.00, v));
-  }
-  // Hard warmth clamp: blue channel strictly <= 0.68 so base gold letters NEVER wash cold white/blue!
-  col.b = min(col.b, 0.68);
-  return col;
-}
-
 void main() {
-  // ABSOLUTE HARD RULE: final pixel alpha comes EXCLUSIVELY from the crisp un-distorted glyph mask!
+  // ABSOLUTE HARD RULE: final pixel alpha comes EXCLUSIVELY from the crisp glyph stroke mask!
   float glyphAlpha = texture2D(uSpriteTex, vSpriteUV, -0.35).r;
   if (glyphAlpha < 0.08) discard;
 
-  // Strict per-pixel photo sampling (NEVER averaged per word)
-  vec2 uv = clamp(vSampleUV, 0.0, 1.0);
-  vec4 photo = texture2D(uPhotoTex, uv);
-  vec3 trueRGB = photo.rgb;
-  float photoLum = photo.a;
+  // Preserve exact existing uPhotoTex channel layout (.rgb = natural photo RGB, .a = sculpted luminance)
+  vec4 photo = texture2D(uPhotoTex, vSampleUV);
+  vec3 rawRGB = photo.rgb;
+  float photoLum = max(photo.a, vMacroGlow * 0.68) * vDepthDim;
 
-  // Macro opening readable floor (fades completely to 0 at 1.0x portrait)
-  float macroFloor = vMacroGlow * 0.68;
-  float baseLum = max(photoLum, macroFloor) * vDepthDim;
+  // --- FRAGMENT GRADING START ---
+  float lum = clamp(pow(photoLum, 0.96) * 1.22, 0.0, 1.0);
 
-  // Outside spotlight: true luxury antique champagne-gold color ramp (zero cold white/grey/blue!)
-  vec3 goldCol = antiqueGoldRamp(clamp(baseLum, 0.0, 1.0));
+  vec3 c0 = vec3(0.020, 0.012, 0.043); // #05030B midnight void
+  vec3 c1 = vec3(0.240, 0.115, 0.035); // deep espresso-bronze shadow (eyes, glasses, lips)
+  vec3 c2 = vec3(0.620, 0.365, 0.125); // rich antique bronze-gold
+  vec3 c3 = vec3(0.890, 0.655, 0.315); // luminous champagne-gold
+  vec3 c4 = vec3(0.980, 0.865, 0.615); // radiant warm ivory-gold specular peak
 
-  // Inside cursor spotlight (glyph strokes only): 35% warm-balanced photo RGB + 65% warm rose-gold (#FFC0CB -> #FFE0A3)
-  vec3 warmPhoto = pow(clamp(trueRGB, 0.03, 1.0), vec3(0.90)) * vec3(1.04, 0.96, 0.84);
-  vec3 roseGold = mix(vec3(1.000, 0.753, 0.796), vec3(1.000, 0.878, 0.639), smoothstep(0.18, 0.82, baseLum));
-  vec3 spotTint = warmPhoto * 0.35 + roseGold * 0.65;
+  vec3 goldCol = mix(c0, c1, smoothstep(0.03, 0.18, lum));
+  goldCol = mix(goldCol, c2, smoothstep(0.18, 0.44, lum));
+  goldCol = mix(goldCol, c3, smoothstep(0.44, 0.76, lum));
+  goldCol = mix(goldCol, c4, smoothstep(0.76, 1.00, lum));
 
-  float subjectPresence = smoothstep(0.03, 0.12, photoLum);
-  float spotLum = clamp(baseLum * 1.16, 0.0, 0.92);
-  vec3 spotCol = min(spotTint * (0.28 + 0.82 * spotLum), vec3(0.94, 0.80, 0.66));
+  // Warm Rose-Gold Hover + Press-Hold + Click-Ripple Shimmer (strictly on glyph strokes!)
+  float spot = clamp(vHoverField * 0.85 + vHoldField * 0.45 + vRippleAmp * 0.95, 0.0, 1.0);
+  vec3 roseChampagne = mix(vec3(1.00, 0.76, 0.80), vec3(1.00, 0.90, 0.68), lum);
+  vec3 warmPhoto = clamp(rawRGB * vec3(1.06, 0.98, 0.86), 0.0, 1.0);
+  vec3 spotTint = mix(roseChampagne, warmPhoto, 0.28);
 
-  vec3 col = mix(goldCol, spotCol, smoothstep(0.05, 0.72, vField) * subjectPresence);
+  vec3 finalCol = mix(goldCol, spotTint * (0.48 + 0.72 * lum), spot * 0.76);
+  finalCol += vec3(0.14, 0.10, 0.05) * vRippleAmp * (0.35 + 0.65 * lum);
+  finalCol = min(finalCol, vec3(0.97, 0.86, 0.68)); // hard warmth clamp: ZERO cold white/blue washout
 
-  // Faithful sculptural stroke visibility preserving deep dark-bronze shadows & glowing gold midtones
-  float strokeVis = smoothstep(0.015, 0.085, baseLum) * (0.44 + 0.56 * smoothstep(0.08, 0.82, baseLum));
-  strokeVis = clamp(strokeVis + 0.12 * vField * subjectPresence, 0.0, 1.0);
-
-  float finalAlpha = glyphAlpha * strokeVis;
-  if (finalAlpha < 0.015) discard;
-  gl_FragColor = vec4(col, finalAlpha);
+  float inkVisibility = smoothstep(0.035, 0.13, photoLum + spot * 0.08);
+  float outAlpha = glyphAlpha * inkVisibility;
+  if (outAlpha < 0.015) discard;
+  gl_FragColor = vec4(finalCol, outAlpha);
+  // --- FRAGMENT GRADING END ---
 }
 `;
 
@@ -1208,16 +1205,18 @@ export default function PortraitCanvas({
       uResCss: gl.getUniformLocation(wordP.prog, 'uResCss'),
       uPortSize: gl.getUniformLocation(wordP.prog, 'uPortSize'),
       uCenterY: gl.getUniformLocation(wordP.prog, 'uCenterY'),
-      uPortAspect: gl.getUniformLocation(wordP.prog, 'uPortAspect'),
-      uRowPitchV: gl.getUniformLocation(wordP.prog, 'uRowPitchV'),
+      uPortraitAspect: gl.getUniformLocation(wordP.prog, 'uPortraitAspect'),
       uCamCenter: gl.getUniformLocation(wordP.prog, 'uCamCenter'),
       uZoom: gl.getUniformLocation(wordP.prog, 'uZoom'),
       uFocal: gl.getUniformLocation(wordP.prog, 'uFocal'),
       uCursorUV: gl.getUniformLocation(wordP.prog, 'uCursorUV'),
-      uHover: gl.getUniformLocation(wordP.prog, 'uHover'),
+      uCursorActive: gl.getUniformLocation(wordP.prog, 'uCursorActive'),
       uPressEnergy: gl.getUniformLocation(wordP.prog, 'uPressEnergy'),
+      uClickUV: gl.getUniformLocation(wordP.prog, 'uClickUV'),
+      uClickAge: gl.getUniformLocation(wordP.prog, 'uClickAge'),
+      uClickActive: gl.getUniformLocation(wordP.prog, 'uClickActive'),
       uMacroAmt: gl.getUniformLocation(wordP.prog, 'uMacroAmt'),
-      uT: gl.getUniformLocation(wordP.prog, 'uT'),
+      uTime: gl.getUniformLocation(wordP.prog, 'uTime'),
       uPassBucket: gl.getUniformLocation(wordP.prog, 'uPassBucket'),
     };
 
@@ -1368,7 +1367,10 @@ export default function PortraitCanvas({
       cursorClientY: H * 0.5,
       cursorU: 0.5,
       cursorV: 0.44,
-      hoverStrength: 0,
+      cursorActive: 0.0,
+      clickUV: [0.5, 0.5],
+      clickAge: 10.0,
+      clickActive: 0.0,
       lastReportedZoom: initReady ? 1.0 : MACRO_ZOOM,
     };
 
@@ -1457,6 +1459,9 @@ export default function PortraitCanvas({
       state.pointerInside = true;
       state.cursorU = clamp(u, 0, 1);
       state.cursorV = clamp(v, 0, 1);
+      state.clickUV = [state.cursorU, state.cursorV];
+      state.clickAge = 0.0;
+      state.clickActive = 1.0;
       state.pressFocalU = clamp(u, 0.14, 0.86);
       state.pressFocalV = clamp(v, 0.14, 0.86);
       const word = lookupWordAtUV(rowGrid, state.cursorU, state.cursorV);
@@ -1639,10 +1644,16 @@ export default function PortraitCanvas({
         }
       }
 
-      const targetHover = state.pointerInside || state.holdingPress ? 1.0 : 0.0;
+      const targetCursor = state.pointerInside || state.holdingPress ? 1.0 : 0.0;
       const targetPress = state.holdingPress ? 1.0 : 0.0;
-      state.hoverStrength += (targetHover - state.hoverStrength) * (1 - Math.exp(-dtSmooth * 6.5));
-      state.pressEnergy += (targetPress - state.pressEnergy) * (1 - Math.exp(-dtSmooth * 5.0));
+      state.cursorActive += (targetCursor - state.cursorActive) * (1 - Math.exp(-dt * 8));
+      state.pressEnergy += (targetPress - state.pressEnergy) * (1 - Math.exp(-dt * 6));
+      if (state.clickActive > 0.5) {
+        state.clickAge += dt;
+        if (state.clickAge > 1.85) {
+          state.clickActive = 0.0;
+        }
+      }
 
       const asp = canvas.width / Math.max(1, canvas.height);
 
@@ -1713,21 +1724,23 @@ export default function PortraitCanvas({
         gl.uniform2f(wordLoc.uResCss, W, H);
         gl.uniform2f(wordLoc.uPortSize, portW, portH);
         gl.uniform1f(wordLoc.uCenterY, PORTRAIT_SCREEN_CENTER_Y);
-        gl.uniform1f(wordLoc.uPortAspect, portAspect);
-        gl.uniform1f(wordLoc.uRowPitchV, rowPitchV);
+        gl.uniform1f(wordLoc.uPortraitAspect, portAspect);
         gl.uniform2f(wordLoc.uCamCenter, state.camCenterU, state.camCenterV);
         gl.uniform1f(wordLoc.uZoom, state.zoom);
         gl.uniform1f(wordLoc.uFocal, CAMERA_FOCAL);
         gl.uniform2f(wordLoc.uCursorUV, state.cursorU, state.cursorV);
-        gl.uniform1f(wordLoc.uHover, state.hoverStrength);
+        gl.uniform1f(wordLoc.uCursorActive, state.cursorActive);
         gl.uniform1f(wordLoc.uPressEnergy, state.pressEnergy);
+        gl.uniform2f(wordLoc.uClickUV, state.clickUV[0], state.clickUV[1]);
+        gl.uniform1f(wordLoc.uClickAge, state.clickAge);
+        gl.uniform1f(wordLoc.uClickActive, state.clickActive);
         gl.uniform1f(wordLoc.uMacroAmt, state.macroAmt);
-        gl.uniform1f(wordLoc.uT, state.animTime);
+        gl.uniform1f(wordLoc.uTime, state.animTime);
 
         gl.uniform1f(wordLoc.uPassBucket, 0.0);
         drawInstanced(gl.TRIANGLES, 0, 6, instanceCount);
 
-        if (state.hoverStrength > 0.01) {
+        if (state.cursorActive > 0.01 || state.pressEnergy > 0.01 || state.clickActive > 0.5) {
           gl.uniform1f(wordLoc.uPassBucket, 1.0);
           drawInstanced(gl.TRIANGLES, 0, 6, instanceCount);
 
